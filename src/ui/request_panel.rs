@@ -1,3 +1,4 @@
+use crate::i18n::{is_pt, tr};
 use crate::models::{
     ApiKeyLocation, ApiRequest, Assertion, AssertionKind, AuthConfig, BodyMode, FormDataField,
     FormFieldKind, HttpMethod, KeyValue, RawContentType,
@@ -5,7 +6,8 @@ use crate::models::{
 use crate::syntax::{highlight_json, try_pretty_json};
 use crate::ui::theme::{ACCENT_ORANGE, DANGER_RED, Palette, method_color};
 use crate::ui::widgets::{
-    code_frame, show_responsive_kv_table, surface_card, underline_tab,
+    code_frame, icon_code_button, icon_docs_button, icon_load_test_button,
+    icon_save_request_button, show_responsive_kv_table, surface_card, underline_tab,
 };
 use crate::variables::{
     apply_path_params, interpolate, parse_query_params_from_url, rebuild_url_with_query_params,
@@ -13,6 +15,14 @@ use crate::variables::{
 };
 use egui::{Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use std::collections::HashMap;
+use uuid::Uuid;
+
+#[derive(Debug, Clone)]
+pub struct BreadcrumbSegment {
+    pub id: Uuid,
+    pub name: String,
+    pub is_collection: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestSubTab {
@@ -24,21 +34,29 @@ pub enum RequestSubTab {
     Settings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequestBarAction {
     None,
     Send,
     Cancel,
     Save,
-    ShowCurl,
+    ShowCode,
+    ShowDocs,
     OpenLoadTest,
     WsConnect,
     WsDisconnect,
+    ClickCollection(Uuid),
+    ClickFolder {
+        collection_id: Uuid,
+        folder_chain: Vec<Uuid>,
+    },
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show_request_panel(
     ui: &mut Ui,
     req: &mut ApiRequest,
+    breadcrumb: &[BreadcrumbSegment],
     custom_method_input: &mut String,
     sub_tab: &mut RequestSubTab,
     dirty: &mut bool,
@@ -49,49 +67,180 @@ pub fn show_request_panel(
 ) -> RequestBarAction {
     let mut action = RequestBarAction::None;
 
-    // Top metadata row: editable request name + Save + cURL
+    // Top metadata row: clickable breadcrumb (Collection > Folder 1 > Folder 2 > [Editable Request Name]) + crisp icon buttons
     let req_panel_w = ui.available_width();
+    let icons_count = if req.method.is_websocket() { 3.0 } else { 4.0 };
+    let icons_w = icons_count * 26.0 + (icons_count - 1.0) * 5.0 + 12.0;
+    let breadcrumb_w = (req_panel_w - icons_w).max(120.0);
+
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new("Requisição")
-                .size(11.5)
-                .color(palette.text_muted),
+        ui.allocate_ui_with_layout(
+            egui::vec2(breadcrumb_w, 26.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                egui::ScrollArea::horizontal()
+                    .id_salt(("req_breadcrumb_scroll", req.id))
+                    .auto_shrink([false, true])
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            if breadcrumb.is_empty() {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(tr("No collection", "Sem coleção"))
+                                                .size(11.5)
+                                                .color(palette.text_muted),
+                                        )
+                                        .frame(false),
+                                    )
+                                    .on_hover_text(tr(
+                                        "Click to save this request to a collection",
+                                        "Clique para salvar esta requisição em uma coleção",
+                                    ))
+                                    .clicked()
+                                {
+                                    action = RequestBarAction::Save;
+                                }
+                                ui.label(
+                                    RichText::new(">")
+                                        .size(11.0)
+                                        .color(palette.text_muted),
+                                );
+                            } else {
+                                let col_id = breadcrumb[0].id;
+                                let mut folder_chain = Vec::new();
+                                for seg in breadcrumb {
+                                    if seg.is_collection {
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(&seg.name)
+                                                        .size(11.5)
+                                                        .strong()
+                                                        .color(palette.text_secondary),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text(if is_pt() {
+                                                format!("Abrir coleção '{}'", seg.name)
+                                            } else {
+                                                format!("Open collection '{}'", seg.name)
+                                            })
+                                            .clicked()
+                                        {
+                                            action = RequestBarAction::ClickCollection(col_id);
+                                        }
+                                    } else {
+                                        folder_chain.push(seg.id);
+                                        let chain_snapshot = folder_chain.clone();
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(&seg.name)
+                                                        .size(11.5)
+                                                        .color(palette.text_secondary),
+                                                )
+                                                .frame(false),
+                                            )
+                                            .on_hover_text(if is_pt() {
+                                                format!(
+                                                    "Localizar pasta '{}' na barra lateral",
+                                                    seg.name
+                                                )
+                                            } else {
+                                                format!("Locate folder '{}' in sidebar", seg.name)
+                                            })
+                                            .clicked()
+                                        {
+                                            action = RequestBarAction::ClickFolder {
+                                                collection_id: col_id,
+                                                folder_chain: chain_snapshot,
+                                            };
+                                        }
+                                    }
+                                    ui.label(
+                                        RichText::new(">")
+                                            .size(11.0)
+                                            .color(palette.text_muted),
+                                    );
+                                }
+                            }
+
+                            let name_w = ui.available_width().clamp(120.0, 260.0);
+                            let name_resp = ui.add(
+                                egui::TextEdit::singleline(&mut req.name)
+                                    .hint_text(tr("Request name", "Nome da requisição"))
+                                    .desired_width(name_w)
+                                    .clip_text(true),
+                            );
+                            if name_resp.changed() {
+                                *dirty = true;
+                            }
+                        });
+                    });
+            },
         );
-        let name_w = (req_panel_w - 210.0).clamp(90.0, 260.0);
-        let name_resp = ui.add(
-            egui::TextEdit::singleline(&mut req.name)
-                .hint_text("Nome da requisição")
-                .desired_width(name_w)
-                .clip_text(true),
-        );
-        if name_resp.changed() {
-            *dirty = true;
-        }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
             if !req.method.is_websocket()
-                && ui
-                    .button("Carga")
-                    .on_hover_text("Executar teste de performance / carga nesta requisição")
+                && icon_load_test_button(ui, palette)
+                    .on_hover_text(tr(
+                        "Load — run performance test on this request",
+                        "Carga — executar teste de performance nesta requisição",
+                    ))
                     .clicked()
             {
                 action = RequestBarAction::OpenLoadTest;
             }
-            if ui
-                .button("cURL")
-                .on_hover_text("Visualizar / copiar comando cURL desta requisição")
+            if icon_code_button(ui, palette)
+                .on_hover_text(tr(
+                    "Code — generate/copy snippet (cURL, Python, Bash, Go, PHP and more)",
+                    "Código — gerar/copiar snippet (cURL, Python, Bash, Go, PHP e outros)",
+                ))
                 .clicked()
             {
-                action = RequestBarAction::ShowCurl;
+                action = RequestBarAction::ShowCode;
             }
-            let save_text = if *dirty {
-                RichText::new("Salvar *").color(ACCENT_ORANGE).strong()
+            let has_docs_or_examples =
+                !req.examples.is_empty() || !req.description.trim().is_empty();
+            let docs_tip = if req.examples.is_empty() {
+                tr(
+                    "Docs — view or edit description and saved examples",
+                    "Docs — ver ou editar descrição e exemplos salvos",
+                )
+                .to_string()
+            } else if is_pt() {
+                format!(
+                    "Docs — descrição e {} exemplo(s) salvo(s) desta requisição",
+                    req.examples.len()
+                )
             } else {
-                RichText::new("Salvar")
+                format!(
+                    "Docs — description and {} saved example(s) for this request",
+                    req.examples.len()
+                )
             };
-            if ui
-                .button(save_text)
-                .on_hover_text("Salvar na coleção (Ctrl+S)")
+            if icon_docs_button(ui, has_docs_or_examples, palette)
+                .on_hover_text(docs_tip)
+                .clicked()
+            {
+                action = RequestBarAction::ShowDocs;
+            }
+            let save_tip = if *dirty {
+                tr(
+                    "Save * — unsaved changes (Ctrl+S)",
+                    "Salvar * — há alterações não salvas (Ctrl+S)",
+                )
+            } else {
+                tr("Save to collection (Ctrl+S)", "Salvar na coleção (Ctrl+S)")
+            };
+            if icon_save_request_button(ui, *dirty, palette)
+                .on_hover_text(save_tip)
                 .clicked()
             {
                 action = RequestBarAction::Save;
@@ -101,7 +250,7 @@ pub fn show_request_panel(
 
     ui.add_space(6.0);
 
-    // Unified Postman-style Composer Bar
+    // Unified Request Composer Bar
     Frame::new()
         .fill(palette.surface)
         .stroke(Stroke::new(1.0, palette.border_strong))
@@ -162,7 +311,7 @@ pub fn show_request_panel(
                 if matches!(req.method, HttpMethod::Custom(_)) {
                     let resp = ui.add(
                         egui::TextEdit::singleline(custom_method_input)
-                            .hint_text("MÉTODO")
+                            .hint_text(tr("METHOD", "MÉTODO"))
                             .desired_width(88.0)
                             .font(egui::TextStyle::Monospace),
                     );
@@ -183,16 +332,26 @@ pub fn show_request_panel(
                         [url_width, 28.0],
                         egui::TextEdit::singleline(&mut req.url)
                             .hint_text(if req.method.is_websocket() {
-                                "wss://echo.websocket.events ou ws://localhost:8080/ws"
+                                tr(
+                                    "wss://echo.websocket.events or ws://localhost:8080/ws",
+                                    "wss://echo.websocket.events ou ws://localhost:8080/ws",
+                                )
                             } else {
-                                "https://api.exemplo.com/v1/recurso ou {{baseUrl}}/posts"
+                                tr(
+                                    "https://api.example.com/v1/resource or {{baseUrl}}/posts",
+                                    "https://api.exemplo.com/v1/recurso ou {{baseUrl}}/posts",
+                                )
                             })
                             .font(egui::TextStyle::Monospace),
                     )
                     .on_hover_text(if preview_url.is_empty() {
-                        "Digite a URL (suporta {{variaveis}} e :parametros)".to_string()
+                        tr(
+                            "Enter URL (supports {{variables}} and :params)",
+                            "Digite a URL (suporta {{variaveis}} e :parametros)",
+                        )
+                        .to_string()
                     } else {
-                        format!("URL resolvida:\n{preview_url}")
+                        format!("{}:\n{preview_url}", tr("Resolved URL", "URL resolvida"))
                     });
 
                 if url_resp.changed() {
@@ -207,7 +366,7 @@ pub fn show_request_panel(
                 if req.method.is_websocket() {
                     if ws_connected {
                         let btn = egui::Button::new(
-                            RichText::new("Desconectar")
+                            RichText::new(tr("Disconnect", "Desconectar"))
                                 .color(Color32::WHITE)
                                 .strong(),
                         )
@@ -217,7 +376,9 @@ pub fn show_request_panel(
                         }
                     } else {
                         let btn = egui::Button::new(
-                            RichText::new("Conectar").color(Color32::WHITE).strong(),
+                            RichText::new(tr("Connect", "Conectar"))
+                                .color(Color32::WHITE)
+                                .strong(),
                         )
                         .fill(Color32::from_rgb(30, 150, 180));
                         if ui.add_sized([button_width, 28.0], btn).clicked() || enter_pressed {
@@ -226,7 +387,9 @@ pub fn show_request_panel(
                     }
                 } else if is_loading {
                     let btn = egui::Button::new(
-                        RichText::new("Cancelar").color(Color32::WHITE).strong(),
+                        RichText::new(tr("Cancel", "Cancelar"))
+                            .color(Color32::WHITE)
+                            .strong(),
                     )
                     .fill(DANGER_RED);
                     if ui.add_sized([button_width, 28.0], btn).clicked() {
@@ -234,7 +397,9 @@ pub fn show_request_panel(
                     }
                 } else {
                     let btn = egui::Button::new(
-                        RichText::new("Enviar").color(Color32::WHITE).strong(),
+                        RichText::new(tr("Send", "Enviar"))
+                            .color(Color32::WHITE)
+                            .strong(),
                     )
                     .fill(ACCENT_ORANGE);
                     if ui.add_sized([button_width, 28.0], btn).clicked() || enter_pressed {
@@ -246,7 +411,7 @@ pub fn show_request_panel(
 
     ui.add_space(6.0);
 
-    // Postman-style underline sub-tabs
+    // Underline sub-tabs
     let active_params = req
         .query_params
         .iter()
@@ -315,7 +480,7 @@ pub fn show_request_panel(
         if underline_tab(
             ui,
             *sub_tab == RequestSubTab::Tests,
-            "Testes",
+            tr("Tests", "Testes"),
             Some(active_tests),
             false,
             palette,
@@ -327,7 +492,7 @@ pub fn show_request_panel(
         if underline_tab(
             ui,
             *sub_tab == RequestSubTab::Settings,
-            "Config",
+            tr("Settings", "Config"),
             None,
             false,
             palette,
@@ -360,11 +525,11 @@ pub fn show_request_panel(
 fn show_params_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: Palette) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Parâmetros de Query")
+            RichText::new(tr("Query Parameters", "Parâmetros de Query"))
                 .strong()
                 .color(palette.text_secondary),
         );
-        if ui.small_button("+ Adicionar").clicked() {
+        if ui.small_button(tr("+ Add", "+ Adicionar")).clicked() {
             req.query_params.push(KeyValue::empty());
             *dirty = true;
         }
@@ -379,9 +544,12 @@ fn show_params_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette:
     if !req.path_params.is_empty() {
         ui.add_space(12.0);
         ui.label(
-            RichText::new("Variáveis de Path (:param ou {param})")
-                .strong()
-                .color(palette.text_secondary),
+            RichText::new(tr(
+                "Path Variables (:param or {param})",
+                "Variáveis de Path (:param ou {param})",
+            ))
+            .strong()
+            .color(palette.text_secondary),
         );
         ui.add_space(4.0);
         if show_responsive_kv_table(ui, "path_params", &mut req.path_params, false, palette) {
@@ -393,11 +561,11 @@ fn show_params_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette:
 fn show_headers_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: Palette) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Headers HTTP")
+            RichText::new(tr("HTTP Headers", "Headers HTTP"))
                 .strong()
                 .color(palette.text_secondary),
         );
-        if ui.small_button("+ Adicionar").clicked() {
+        if ui.small_button(tr("+ Add", "+ Adicionar")).clicked() {
             req.headers.push(KeyValue::empty());
             *dirty = true;
         }
@@ -406,7 +574,10 @@ fn show_headers_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette
                 ("Content-Type", "application/json"),
                 ("Accept", "application/json"),
                 ("Cache-Control", "no-cache"),
-                ("Accept-Language", "pt-BR,pt;q=0.9"),
+                (
+                    "Accept-Language",
+                    tr("en-US,en;q=0.9", "pt-BR,pt;q=0.9"),
+                ),
                 ("X-Requested-With", "XMLHttpRequest"),
             ];
             for (k, v) in presets {
@@ -437,8 +608,8 @@ fn show_auth_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
         };
 
         let labels = [
-            "Sem Autenticação",
-            "Herdar da Coleção",
+            tr("No Auth", "Sem Autenticação"),
+            tr("Inherit from Collection", "Herdar da Coleção"),
             "Bearer Token",
             "Basic Auth",
             "API Key",
@@ -446,7 +617,10 @@ fn show_auth_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
         ];
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tipo de Autenticação:").color(palette.text_secondary));
+            ui.label(
+                RichText::new(tr("Auth Type:", "Tipo de Autenticação:"))
+                    .color(palette.text_secondary),
+            );
             let prev = kind_idx;
             egui::ComboBox::from_id_salt(("auth_type", req.id))
                 .width(190.0)
@@ -491,16 +665,20 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
     match auth {
         AuthConfig::None => {
             ui.label(
-                RichText::new(
+                RichText::new(tr(
+                    "This request does not send automatic authentication credentials.",
                     "Esta requisição não envia credenciais de autenticação automáticas.",
-                )
+                ))
                 .color(palette.text_muted),
             );
         }
         AuthConfig::Inherit => {
             ui.label(
-                RichText::new("Usa automaticamente a autenticação configurada na Coleção pai.")
-                    .color(palette.text_muted),
+                RichText::new(tr(
+                    "Automatically uses the authentication configured on the parent Collection.",
+                    "Usa automaticamente a autenticação configurada na Coleção pai.",
+                ))
+                .color(palette.text_muted),
             );
         }
         AuthConfig::Bearer { token } => {
@@ -509,7 +687,10 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                 if ui
                     .add(
                         egui::TextEdit::singleline(token)
-                            .hint_text("Cole o Bearer token ou {{token}}")
+                            .hint_text(tr(
+                                "Paste Bearer token or {{token}}",
+                                "Cole o Bearer token ou {{token}}",
+                            ))
                             .desired_width(380.0)
                             .font(egui::TextStyle::Monospace),
                     )
@@ -524,12 +705,14 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Usuário:").color(palette.text_secondary));
+                    ui.label(
+                        RichText::new(tr("Username:", "Usuário:")).color(palette.text_secondary),
+                    );
                     if ui
                         .add(
                             egui::TextEdit::singleline(username)
                                 .desired_width(280.0)
-                                .hint_text("usuário ou {{user}}"),
+                                .hint_text(tr("username or {{user}}", "usuário ou {{user}}")),
                         )
                         .changed()
                     {
@@ -537,13 +720,15 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new("Senha:").color(palette.text_secondary));
+                    ui.label(
+                        RichText::new(tr("Password:", "Senha:")).color(palette.text_secondary),
+                    );
                     if ui
                         .add(
                             egui::TextEdit::singleline(password)
                                 .password(true)
                                 .desired_width(280.0)
-                                .hint_text("senha ou {{pass}}"),
+                                .hint_text(tr("password or {{pass}}", "senha ou {{pass}}")),
                         )
                         .changed()
                     {
@@ -561,7 +746,7 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Chave:").color(palette.text_secondary));
+                    ui.label(RichText::new(tr("Key:", "Chave:")).color(palette.text_secondary));
                     if ui
                         .add(
                             egui::TextEdit::singleline(key)
@@ -574,12 +759,12 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new("Valor:").color(palette.text_secondary));
+                    ui.label(RichText::new(tr("Value:", "Valor:")).color(palette.text_secondary));
                     if ui
                         .add(
                             egui::TextEdit::singleline(value)
                                 .desired_width(320.0)
-                                .hint_text("valor ou {{apiKey}}")
+                                .hint_text(tr("value or {{apiKey}}", "valor ou {{apiKey}}"))
                                 .font(egui::TextStyle::Monospace),
                         )
                         .changed()
@@ -588,7 +773,9 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new("Enviar em:").color(palette.text_secondary));
+                    ui.label(
+                        RichText::new(tr("Add to:", "Enviar em:")).color(palette.text_secondary),
+                    );
                     ui.horizontal(|ui| {
                         if ui
                             .radio_value(location, ApiKeyLocation::Header, "Header")
@@ -614,7 +801,10 @@ pub fn show_auth_fields(ui: &mut Ui, auth: &mut AuthConfig, dirty: &mut bool, pa
                 .num_columns(2)
                 .spacing([12.0, 8.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Prefixo do Header:").color(palette.text_secondary));
+                    ui.label(
+                        RichText::new(tr("Header Prefix:", "Prefixo do Header:"))
+                            .color(palette.text_secondary),
+                    );
                     if ui
                         .add(
                             egui::TextEdit::singleline(header_prefix)
@@ -674,7 +864,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                 });
 
             if req.body.raw_type == RawContentType::Json
-                && ui.small_button("Formatar JSON").clicked()
+                && ui.small_button(tr("Format JSON", "Formatar JSON")).clicked()
             {
                 if let Some(pretty) = try_pretty_json(&req.body.raw_content) {
                     req.body.raw_content = pretty;
@@ -683,17 +873,26 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
             }
         } else if req.body.mode == BodyMode::UrlEncoded {
             ui.separator();
-            if ui.small_button("+ Adicionar Campo").clicked() {
+            if ui
+                .small_button(tr("+ Add Field", "+ Adicionar Campo"))
+                .clicked()
+            {
                 req.body.url_encoded.push(KeyValue::empty());
                 *dirty = true;
             }
         } else if req.body.mode == BodyMode::Multipart {
             ui.separator();
-            if ui.small_button("+ Campo Texto").clicked() {
+            if ui
+                .small_button(tr("+ Text Field", "+ Campo Texto"))
+                .clicked()
+            {
                 req.body.multipart.push(FormDataField::text("", ""));
                 *dirty = true;
             }
-            if ui.small_button("+ Campo Arquivo").clicked() {
+            if ui
+                .small_button(tr("+ File Field", "+ Campo Arquivo"))
+                .clicked()
+            {
                 req.body.multipart.push(FormDataField::file("", ""));
                 *dirty = true;
             }
@@ -706,8 +905,11 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
         BodyMode::None => {
             surface_card(palette).show(ui, |ui| {
                 ui.label(
-                    RichText::new("Esta requisição não possui corpo (body).")
-                        .color(palette.text_muted),
+                    RichText::new(tr(
+                        "This request does not have a body.",
+                        "Esta requisição não possui corpo (body).",
+                    ))
+                    .color(palette.text_muted),
                 );
             });
         }
@@ -759,8 +961,11 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
             code_frame(palette).show(ui, |ui| {
                 if req.body.multipart.is_empty() {
                     ui.label(
-                        RichText::new("Nenhum campo form-data adicionado.")
-                            .color(palette.text_muted),
+                        RichText::new(tr(
+                            "No form-data fields added.",
+                            "Nenhum campo form-data adicionado.",
+                        ))
+                        .color(palette.text_muted),
                     );
                     return;
                 }
@@ -770,19 +975,19 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                     .show(ui, |ui| {
                         ui.label("");
                         ui.label(
-                            RichText::new("CHAVE")
+                            RichText::new(tr("KEY", "CHAVE"))
                                 .size(10.5)
                                 .strong()
                                 .color(palette.text_muted),
                         );
                         ui.label(
-                            RichText::new("TIPO")
+                            RichText::new(tr("TYPE", "TIPO"))
                                 .size(10.5)
                                 .strong()
                                 .color(palette.text_muted),
                         );
                         ui.label(
-                            RichText::new("VALOR / ARQUIVO")
+                            RichText::new(tr("VALUE / FILE", "VALOR / ARQUIVO"))
                                 .size(10.5)
                                 .strong()
                                 .color(palette.text_muted),
@@ -797,7 +1002,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                             if ui
                                 .add(
                                     egui::TextEdit::singleline(&mut field.key)
-                                        .hint_text("campo")
+                                        .hint_text(tr("field", "campo"))
                                         .desired_width(140.0)
                                         .font(egui::TextStyle::Monospace),
                                 )
@@ -808,15 +1013,15 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                             egui::ComboBox::from_id_salt(("mp_kind", idx))
                                 .width(84.0)
                                 .selected_text(match field.kind {
-                                    FormFieldKind::Text => "Texto",
-                                    FormFieldKind::File => "Arquivo",
+                                    FormFieldKind::Text => tr("Text", "Texto"),
+                                    FormFieldKind::File => tr("File", "Arquivo"),
                                 })
                                 .show_ui(ui, |ui| {
                                     if ui
                                         .selectable_value(
                                             &mut field.kind,
                                             FormFieldKind::Text,
-                                            "Texto",
+                                            tr("Text", "Texto"),
                                         )
                                         .changed()
                                     {
@@ -826,7 +1031,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                                         .selectable_value(
                                             &mut field.kind,
                                             FormFieldKind::File,
-                                            "Arquivo",
+                                            tr("File", "Arquivo"),
                                         )
                                         .changed()
                                     {
@@ -839,8 +1044,10 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                                     .add(
                                         egui::TextEdit::singleline(&mut field.value)
                                             .hint_text(match field.kind {
-                                                FormFieldKind::Text => "valor",
-                                                FormFieldKind::File => "caminho do arquivo...",
+                                                FormFieldKind::Text => tr("value", "valor"),
+                                                FormFieldKind::File => {
+                                                    tr("file path...", "caminho do arquivo...")
+                                                }
                                             })
                                             .desired_width(240.0)
                                             .font(egui::TextStyle::Monospace),
@@ -850,7 +1057,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                                     *dirty = true;
                                 }
                                 if field.kind == FormFieldKind::File
-                                    && ui.small_button("Escolher...").clicked()
+                                    && ui.small_button(tr("Choose...", "Escolher...")).clicked()
                                 {
                                     if let Some(path) = rfd::FileDialog::new().pick_file() {
                                         field.value = path.display().to_string();
@@ -880,11 +1087,14 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
         BodyMode::Binary => {
             surface_card(palette).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Arquivo:").color(palette.text_secondary));
+                    ui.label(RichText::new(tr("File:", "Arquivo:")).color(palette.text_secondary));
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut req.body.binary_path)
-                                .hint_text("Selecione um arquivo binário para envio...")
+                                .hint_text(tr(
+                                    "Select a binary file to upload...",
+                                    "Selecione um arquivo binário para envio...",
+                                ))
                                 .desired_width(340.0)
                                 .font(egui::TextStyle::Monospace),
                         )
@@ -892,7 +1102,10 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                     {
                         *dirty = true;
                     }
-                    if ui.button("Selecionar Arquivo...").clicked() {
+                    if ui
+                        .button(tr("Select File...", "Selecionar Arquivo..."))
+                        .clicked()
+                    {
                         if let Some(path) = rfd::FileDialog::new().pick_file() {
                             req.body.binary_path = path.display().to_string();
                             *dirty = true;
@@ -904,7 +1117,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
         BodyMode::GraphQl => {
             ui.columns(2, |cols| {
                 cols[0].label(
-                    RichText::new("QUERY GRAPHQL")
+                    RichText::new(tr("GRAPHQL QUERY", "QUERY GRAPHQL"))
                         .size(10.5)
                         .strong()
                         .color(palette.text_muted),
@@ -928,12 +1141,12 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
 
                 cols[1].horizontal(|ui| {
                     ui.label(
-                        RichText::new("VARIÁVEIS GRAPHQL (JSON)")
+                        RichText::new(tr("GRAPHQL VARIABLES (JSON)", "VARIÁVEIS GRAPHQL (JSON)"))
                             .size(10.5)
                             .strong()
                             .color(palette.text_muted),
                     );
-                    if ui.small_button("Formatar").clicked() {
+                    if ui.small_button(tr("Format", "Formatar")).clicked() {
                         if let Some(pretty) = try_pretty_json(&req.body.graphql_variables) {
                             req.body.graphql_variables = pretty;
                             *dirty = true;
@@ -964,19 +1177,26 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
 fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: Palette) {
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Asserções Automáticas (Testes Offline)")
-                .strong()
-                .color(palette.text_secondary),
+            RichText::new(tr(
+                "Automatic Assertions (Offline Tests)",
+                "Asserções Automáticas (Testes Offline)",
+            ))
+            .strong()
+            .color(palette.text_secondary),
         );
-        if ui.small_button("+ Nova Asserção").clicked() {
+        if ui
+            .small_button(tr("+ New Assertion", "+ Nova Asserção"))
+            .clicked()
+        {
             req.assertions.push(Assertion::status_200());
             *dirty = true;
         }
     });
     ui.label(
-        RichText::new(
+        RichText::new(tr(
+            "Automatically validated when receiving a response. For JSON path use e.g. 'data.user.id' or 'items.0.name'.",
             "Validadas automaticamente ao receber a resposta. Para JSON path use ex: 'data.user.id' ou 'items.0.name'.",
-        )
+        ))
         .size(11.5)
         .color(palette.text_muted),
     );
@@ -986,7 +1206,8 @@ fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: 
     code_frame(palette).show(ui, |ui| {
         if req.assertions.is_empty() {
             ui.label(
-                RichText::new("Nenhuma asserção cadastrada.").color(palette.text_muted),
+                RichText::new(tr("No assertions defined.", "Nenhuma asserção cadastrada."))
+                    .color(palette.text_muted),
             );
             return;
         }
@@ -996,19 +1217,22 @@ fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: 
             .show(ui, |ui| {
                 ui.label("");
                 ui.label(
-                    RichText::new("REGRA")
+                    RichText::new(tr("RULE", "REGRA"))
                         .size(10.5)
                         .strong()
                         .color(palette.text_muted),
                 );
                 ui.label(
-                    RichText::new("ALVO (HEADER / JSON PATH)")
-                        .size(10.5)
-                        .strong()
-                        .color(palette.text_muted),
+                    RichText::new(tr(
+                        "TARGET (HEADER / JSON PATH)",
+                        "ALVO (HEADER / JSON PATH)",
+                    ))
+                    .size(10.5)
+                    .strong()
+                    .color(palette.text_muted),
                 );
                 ui.label(
-                    RichText::new("VALOR ESPERADO")
+                    RichText::new(tr("EXPECTED VALUE", "VALOR ESPERADO"))
                         .size(10.5)
                         .strong()
                         .color(palette.text_muted),
@@ -1050,7 +1274,7 @@ fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: 
                             needs_target,
                             egui::TextEdit::singleline(&mut a.target)
                                 .hint_text(if needs_target {
-                                    "ex: content-type ou data.id"
+                                    tr("e.g. content-type or data.id", "ex: content-type ou data.id")
                                 } else {
                                     "-"
                                 })
@@ -1065,7 +1289,11 @@ fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: 
                         .add_enabled(
                             needs_expected,
                             egui::TextEdit::singleline(&mut a.expected)
-                                .hint_text(if needs_expected { "esperado" } else { "-" })
+                                .hint_text(if needs_expected {
+                                    tr("expected", "esperado")
+                                } else {
+                                    "-"
+                                })
                                 .desired_width(150.0)
                                 .font(egui::TextStyle::Monospace),
                         )
@@ -1100,7 +1328,10 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
             .num_columns(2)
             .spacing([16.0, 10.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Timeout (segundos):").color(palette.text_secondary));
+                ui.label(
+                    RichText::new(tr("Timeout (seconds):", "Timeout (segundos):"))
+                        .color(palette.text_secondary),
+                );
                 if ui
                     .add(egui::DragValue::new(&mut req.settings.timeout_secs).range(1..=600))
                     .changed()
@@ -1110,17 +1341,21 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                 ui.end_row();
 
                 ui.label(
-                    RichText::new("Seguir redirecionamentos (3xx):").color(palette.text_secondary),
+                    RichText::new(tr(
+                        "Follow redirects (3xx):",
+                        "Seguir redirecionamentos (3xx):",
+                    ))
+                    .color(palette.text_secondary),
                 );
                 ui.horizontal(|ui| {
                     if ui
-                        .checkbox(&mut req.settings.follow_redirects, "Ativo")
+                        .checkbox(&mut req.settings.follow_redirects, tr("Enabled", "Ativo"))
                         .changed()
                     {
                         *dirty = true;
                     }
                     if req.settings.follow_redirects {
-                        ui.label(RichText::new("Máx:").color(palette.text_muted));
+                        ui.label(RichText::new(tr("Max:", "Máx:")).color(palette.text_muted));
                         if ui
                             .add(egui::DragValue::new(&mut req.settings.max_redirects).range(1..=50))
                             .changed()
@@ -1132,12 +1367,19 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                 ui.end_row();
 
                 ui.label(
-                    RichText::new("Verificar certificado SSL/TLS:").color(palette.text_secondary),
+                    RichText::new(tr(
+                        "Verify SSL/TLS certificate:",
+                        "Verificar certificado SSL/TLS:",
+                    ))
+                    .color(palette.text_secondary),
                 );
                 if ui
                     .checkbox(
                         &mut req.settings.verify_ssl,
-                        "Desmarque para servidores locais com certificado autoassinado",
+                        tr(
+                            "Uncheck for local servers with self-signed certificates",
+                            "Desmarque para servidores locais com certificado autoassinado",
+                        ),
                     )
                     .changed()
                 {
@@ -1146,10 +1388,14 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                 ui.end_row();
 
                 ui.label(
-                    RichText::new("Enviar cookies do Cookie Jar:").color(palette.text_secondary),
+                    RichText::new(tr(
+                        "Send cookies from Cookie Jar:",
+                        "Enviar cookies do Cookie Jar:",
+                    ))
+                    .color(palette.text_secondary),
                 );
                 if ui
-                    .checkbox(&mut req.settings.send_cookies, "Ativo")
+                    .checkbox(&mut req.settings.send_cookies, tr("Enabled", "Ativo"))
                     .changed()
                 {
                     *dirty = true;
@@ -1157,13 +1403,19 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                 ui.end_row();
 
                 ui.label(
-                    RichText::new("Proxy HTTP/HTTPS/SOCKS (opcional):")
-                        .color(palette.text_secondary),
+                    RichText::new(tr(
+                        "HTTP/HTTPS/SOCKS Proxy (optional):",
+                        "Proxy HTTP/HTTPS/SOCKS (opcional):",
+                    ))
+                    .color(palette.text_secondary),
                 );
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut req.settings.proxy_url)
-                            .hint_text("ex: http://127.0.0.1:8888")
+                            .hint_text(tr(
+                                "e.g. http://127.0.0.1:8888",
+                                "ex: http://127.0.0.1:8888",
+                            ))
                             .desired_width(300.0)
                             .font(egui::TextStyle::Monospace),
                     )

@@ -1,10 +1,10 @@
 [package]
 name = "smeagol"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 authors = ["Mauricio Nunes <mutila@gmail.com>"]
-description = "Cliente de APIs 100% local (estilo Postman offline) em Rust com egui, suporte a todos os tipos de requisições e importação/exportação OpenAPI YAML/JSON"
+description = "Fast, 100% local offline-first API client built with Rust and egui, supporting HTTP, GraphQL, WebSocket, Load Testing, and OpenAPI/Collection v2.1 YAML/JSON import/export"
 license = "MIT"
 repository = "https://github.com/DataCube/smeagol"
 homepage = "https://github.com/DataCube/smeagol"
@@ -17,10 +17,10 @@ section = "devel"
 priority = "optional"
 depends = "$auto"
 extended-description = """\
-Smeagol é um cliente de APIs 100% local/offline (estilo Postman sem nuvem) \
-escrito em Rust com egui. Suporta HTTP (todos os métodos + customizados), \
-GraphQL, WebSocket ao vivo, Teste de Carga integrado e importação/exportação \
-OpenAPI 3.0/3.1 (YAML/JSON), Swagger 2.0, Postman Collection v2.1 e cURL."""
+Smeagol is a fast, 100% local/offline API client written in Rust with egui. \
+Supports HTTP (all standard + custom methods), GraphQL, live WebSocket, \
+built-in Load Testing, multi-language code snippets, and import/export for \
+OpenAPI 3.0/3.1 (YAML/JSON), Swagger 2.0, Collection v2.1 (JSON), and cURL."""
 assets = [
     ["target/release/smeagol", "usr/bin/", "755"],
     ["assets/smeagol.desktop", "usr/share/applications/", "644"],

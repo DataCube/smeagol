@@ -196,7 +196,7 @@ jobs:
             prefix: "/usr/local"
             licenselogic: "single"
             licenses: ["MIT"]
-            desc: "Smeagol is a fast, 100% local/offline API client (Postman alternative without cloud) written in Rust with egui. Supports HTTP, GraphQL, WebSocket, Load Testing, and OpenAPI YAML/JSON import/export."
+            desc: "Smeagol is a fast, 100% local/offline API client written in Rust with egui. Supports HTTP, GraphQL, WebSocket, Load Testing, multi-language code generation, and OpenAPI YAML/JSON import/export."
             scripts: {
               post-install: "if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/local/share/applications || true; fi; if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -f /usr/local/share/icons/hicolor || true; fi",
               post-deinstall: "if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/local/share/applications || true; fi; if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -f /usr/local/share/icons/hicolor || true; fi"

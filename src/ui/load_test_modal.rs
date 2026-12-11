@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::load_test::{LoadTestConfig, LoadTestEvent, LoadTestProgress, LoadTestReport};
 use crate::syntax::format_bytes;
 use crate::ui::theme::{
@@ -88,134 +89,164 @@ pub fn show_load_test_modal(
     let mut action = LoadTestModalAction::None;
     let mut is_open = state.open;
 
-    egui::Window::new("Teste de Carga / Performance")
-        .open(&mut is_open)
-        .default_size([720.0, 560.0])
-        .resizable(true)
-        .show(ctx, |ui| {
-            // Target banner
-            surface_card(palette)
-                .inner_margin(Margin::symmetric(10, 8))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("ALVO:")
-                                .size(10.5)
-                                .strong()
-                                .color(palette.text_muted),
-                        );
-                        ui.label(
-                            RichText::new(&state.target_label)
-                                .monospace()
-                                .strong()
-                                .color(palette.text_primary),
-                        );
-                    });
-                });
-
-            ui.add_space(8.0);
-
-            // Config controls + presets
-            surface_card(palette).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Total de requisições:").color(palette.text_secondary));
-                    ui.add_enabled(
-                        !state.running,
-                        egui::DragValue::new(&mut state.total_requests)
-                            .range(1..=100_000)
-                            .speed(50),
-                    );
-
-                    ui.separator();
-
-                    ui.label(RichText::new("Simultâneas (concorrência):").color(palette.text_secondary));
-                    ui.add_enabled(
-                        !state.running,
-                        egui::DragValue::new(&mut state.concurrency)
-                            .range(1..=2_000)
-                            .speed(10),
-                    );
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if state.running {
-                            let cancel_btn = egui::Button::new(
-                                RichText::new("Parar").color(Color32::WHITE).strong(),
-                            )
-                            .fill(DANGER_RED);
-                            if ui.add(cancel_btn).clicked() {
-                                if let Some(flag) = &state.cancel_flag {
-                                    flag.store(true, Ordering::Relaxed);
-                                }
-                                action = LoadTestModalAction::Cancel;
-                            }
-                        } else {
-                            let start_btn = egui::Button::new(
-                                RichText::new("Iniciar Teste")
-                                    .color(Color32::WHITE)
-                                    .strong(),
-                            )
-                            .fill(ACCENT_ORANGE);
-                            if ui.add(start_btn).clicked() {
-                                action = LoadTestModalAction::Start;
-                            }
-                        }
-                    });
-                });
-
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
+    egui::Window::new(tr(
+        "Load / Performance Test",
+        "Teste de Carga / Performance",
+    ))
+    .open(&mut is_open)
+    .default_size([720.0, 560.0])
+    .resizable(true)
+    .show(ctx, |ui| {
+        // Target banner
+        surface_card(palette)
+            .inner_margin(Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Presets:")
-                            .size(11.5)
+                        RichText::new(tr("TARGET:", "ALVO:"))
+                            .size(10.5)
+                            .strong()
                             .color(palette.text_muted),
                     );
-                    for (label, total, conc) in [
-                        ("Leve (100 / 20)", 100, 20),
-                        ("Padrão (1.000 / 100)", 1_000, 100),
-                        ("Pesado (5.000 / 250)", 5_000, 250),
-                        ("Extremo (10.000 / 500)", 10_000, 500),
-                    ] {
-                        if ui
-                            .add_enabled(!state.running, egui::Button::new(label).small())
-                            .clicked()
-                        {
-                            state.total_requests = total;
-                            state.concurrency = conc;
+                    ui.label(
+                        RichText::new(&state.target_label)
+                            .monospace()
+                            .strong()
+                            .color(palette.text_primary),
+                    );
+                });
+            });
+
+        ui.add_space(8.0);
+
+        // Config controls + presets
+        surface_card(palette).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new(tr("Total requests:", "Total de requisições:"))
+                        .color(palette.text_secondary),
+                );
+                ui.add_enabled(
+                    !state.running,
+                    egui::DragValue::new(&mut state.total_requests)
+                        .range(1..=100_000)
+                        .speed(50),
+                );
+
+                ui.separator();
+
+                ui.label(
+                    RichText::new(tr(
+                        "Concurrent (concurrency):",
+                        "Simultâneas (concorrência):",
+                    ))
+                    .color(palette.text_secondary),
+                );
+                ui.add_enabled(
+                    !state.running,
+                    egui::DragValue::new(&mut state.concurrency)
+                        .range(1..=2_000)
+                        .speed(10),
+                );
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if state.running {
+                        let cancel_btn = egui::Button::new(
+                            RichText::new(tr("Stop", "Parar"))
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(DANGER_RED);
+                        if ui.add(cancel_btn).clicked() {
+                            if let Some(flag) = &state.cancel_flag {
+                                flag.store(true, Ordering::Relaxed);
+                            }
+                            action = LoadTestModalAction::Cancel;
+                        }
+                    } else {
+                        let start_btn = egui::Button::new(
+                            RichText::new(tr("Start Test", "Iniciar Teste"))
+                                .color(Color32::WHITE)
+                                .strong(),
+                        )
+                        .fill(ACCENT_ORANGE);
+                        if ui.add(start_btn).clicked() {
+                            action = LoadTestModalAction::Start;
                         }
                     }
                 });
             });
 
-            if let Some(err) = &state.error {
-                ui.add_space(6.0);
-                ui.colored_label(DANGER_RED, err);
-            }
-
-            // Live Progress bar
-            if state.running {
-                ui.add_space(8.0);
-                if let Some(p) = &state.progress {
-                    let frac = (p.completed as f32 / p.total.max(1) as f32).clamp(0.0, 1.0);
-                    ui.add(
-                        egui::ProgressBar::new(frac)
-                            .text(format!(
-                                "{} / {} ({:.0}%)  ·  {:.0} req/s  ·  {} ok / {} falhas",
-                                p.completed,
-                                p.total,
-                                frac * 100.0,
-                                p.current_rps,
-                                p.succeeded,
-                                p.failed
-                            ))
-                            .animate(true),
-                    );
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Iniciando workers concorrentes...");
-                    });
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(
+                    RichText::new("Presets:")
+                        .size(11.5)
+                        .color(palette.text_muted),
+                );
+                for (label, total, conc) in [
+                    (tr("Light (100 / 20)", "Leve (100 / 20)"), 100, 20),
+                    (
+                        tr("Default (1,000 / 100)", "Padrão (1.000 / 100)"),
+                        1_000,
+                        100,
+                    ),
+                    (
+                        tr("Heavy (5,000 / 250)", "Pesado (5.000 / 250)"),
+                        5_000,
+                        250,
+                    ),
+                    (
+                        tr("Extreme (10,000 / 500)", "Extremo (10.000 / 500)"),
+                        10_000,
+                        500,
+                    ),
+                ] {
+                    if ui
+                        .add_enabled(!state.running, egui::Button::new(label).small())
+                        .clicked()
+                    {
+                        state.total_requests = total;
+                        state.concurrency = conc;
+                    }
                 }
+            });
+        });
+
+        if let Some(err) = &state.error {
+            ui.add_space(6.0);
+            ui.colored_label(DANGER_RED, err);
+        }
+
+        // Live Progress bar
+        if state.running {
+            ui.add_space(8.0);
+            if let Some(p) = &state.progress {
+                let frac = (p.completed as f32 / p.total.max(1) as f32).clamp(0.0, 1.0);
+                ui.add(
+                    egui::ProgressBar::new(frac)
+                        .text(format!(
+                            "{} / {} ({:.0}%)  ·  {:.0} req/s  ·  {} ok / {} {}",
+                            p.completed,
+                            p.total,
+                            frac * 100.0,
+                            p.current_rps,
+                            p.succeeded,
+                            p.failed,
+                            tr("failed", "falhas")
+                        ))
+                        .animate(true),
+                );
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(tr(
+                        "Starting concurrent workers...",
+                        "Iniciando workers concorrentes...",
+                    ));
+                });
             }
+        }
 
             // Results Dashboard
             if let Some(rep) = &state.report {
@@ -258,21 +289,21 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
         );
         kpi_card(
             &mut cols[1],
-            "SUCESSO (2xx/3xx)",
+            tr("SUCCESS (2xx/3xx)", "SUCESSO (2xx/3xx)"),
             &format!("{:.1}% ({}/{})", success_pct, rep.succeeded_2xx_3xx, rep.completed),
             success_color,
             palette,
         );
         kpi_card(
             &mut cols[2],
-            "TEMPO TOTAL",
+            tr("TOTAL TIME", "TEMPO TOTAL"),
             &format!("{:.2} s", rep.total_duration_ms as f64 / 1000.0),
             palette.text_primary,
             palette,
         );
         kpi_card(
             &mut cols[3],
-            "DADOS RECEBIDOS",
+            tr("DATA RECEIVED", "DADOS RECEBIDOS"),
             &format!("{} ({:.2} MB/s)", format_bytes(rep.total_bytes), rep.mb_per_sec),
             palette.text_primary,
             palette,
@@ -284,7 +315,7 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
     // Row 2: Latency Percentiles
     surface_card(palette).show(ui, |ui| {
         ui.label(
-            RichText::new("LATÊNCIA (ms)")
+            RichText::new(tr("LATENCY (ms)", "LATÊNCIA (ms)"))
                 .size(10.5)
                 .strong()
                 .color(palette.text_muted),
@@ -292,13 +323,13 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
         ui.add_space(6.0);
         ui.columns(7, |cols| {
             for (i, (lbl, val)) in [
-                ("Mín", rep.min_ms),
-                ("Média", rep.avg_ms),
+                (tr("Min", "Mín"), rep.min_ms),
+                (tr("Avg", "Média"), rep.avg_ms),
                 ("p50", rep.p50_ms),
                 ("p90", rep.p90_ms),
                 ("p95", rep.p95_ms),
                 ("p99", rep.p99_ms),
-                ("Máx", rep.max_ms),
+                (tr("Max", "Máx"), rep.max_ms),
             ]
             .into_iter()
             .enumerate()
@@ -327,7 +358,7 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
     surface_card(palette).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new("STATUS HTTP:")
+                RichText::new(tr("HTTP STATUS:", "STATUS HTTP:"))
                     .size(10.5)
                     .strong()
                     .color(palette.text_muted),
@@ -344,21 +375,27 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
             if rep.network_errors > 0 {
                 badge_pill(
                     ui,
-                    &format!("ERRO REDE: {}", rep.network_errors),
+                    &format!("{}: {}", tr("NET ERROR", "ERRO REDE"), rep.network_errors),
                     DANGER_RED,
                     palette.dark,
                     90.0,
                 );
             }
             if rep.cancelled {
-                badge_pill(ui, "CANCELADO", WARN_AMBER, palette.dark, 78.0);
+                badge_pill(
+                    ui,
+                    tr("CANCELLED", "CANCELADO"),
+                    WARN_AMBER,
+                    palette.dark,
+                    78.0,
+                );
             }
         });
 
         if !rep.histogram.is_empty() {
             ui.add_space(10.0);
             ui.label(
-                RichText::new("DISTRIBUIÇÃO DE LATÊNCIA")
+                RichText::new(tr("LATENCY DISTRIBUTION", "DISTRIBUIÇÃO DE LATÊNCIA"))
                     .size(10.5)
                     .strong()
                     .color(palette.text_muted),
@@ -409,7 +446,7 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
         ui.add_space(8.0);
         surface_card(palette).show(ui, |ui| {
             ui.label(
-                RichText::new("ERROS DE REDE / TIMEOUT")
+                RichText::new(tr("NETWORK / TIMEOUT ERRORS", "ERROS DE REDE / TIMEOUT"))
                     .size(10.5)
                     .strong()
                     .color(DANGER_RED),

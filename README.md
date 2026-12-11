@@ -3,7 +3,7 @@
 # Smeagol
 
 **A fast, 100% local, offline-first API client built with Rust and `egui`.**  
-Postman-style power — zero cloud, zero accounts, zero telemetry.
+Full-featured API workbench — zero cloud, zero accounts, zero telemetry.
 
 [![Rust](https://img.shields.io/badge/Rust-2024%20Edition-orange?logo=rust)](https://www.rust-lang.org/)
 [![egui](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-56b6c2)](https://github.com/emilk/egui)
@@ -19,9 +19,10 @@ Postman-style power — zero cloud, zero accounts, zero telemetry.
 
 Modern API clients increasingly lock collections behind cloud accounts, sync limits, and heavy Electron memory footprints. **Smeagol** keeps everything strictly on your machine in a single native Rust binary:
 
-- **100% Local & Private** — Collections, environments, secrets, cookies, history, and open tabs are stored locally at `~/.local/share/smeagol/workspace.json` using atomic writes.
+- **100% Local & Private** — Collections, environments, secrets, cookies, history, and open tabs are stored locally at `~/.local/share/smeagol/workspace.json` using atomic writes with strict `0600` owner-only permissions on Unix.
 - **Native Performance** — Built on `eframe`/`egui` + `tokio` + `reqwest` with HTTP keep-alive connection pooling and virtualized UI rendering.
-- **Open Standards First** — Seamless import and export for **OpenAPI 3.0/3.1 (YAML & JSON)**, **Swagger 2.0**, **Postman Collection v2.1**, **Smeagol Native (YAML/JSON)**, and **cURL**.
+- **Open Standards First** — Seamless import and export for **OpenAPI 3.0/3.1 (YAML & JSON)**, **Swagger 2.0**, **Collection v2.1 (JSON)**, **Smeagol Native (YAML/JSON)**, and **cURL**.
+- **Automatic i18n** — Defaults to **English** and automatically switches to **Portuguese (Brazil)** when the OS locale is `pt`/`pt-BR`, with manual override in **Settings**.
 
 ---
 
@@ -32,10 +33,11 @@ Modern API clients increasingly lock collections behind cloud accounts, sync lim
 - **GraphQL**: Dedicated Query editor + JSON Variables editor with automatic payload formatting.
 - **WebSocket (`ws://` / `wss://`)**: Live connect/disconnect, custom headers, outgoing text/JSON composer, and real-time message log.
 
-### Postman-Style Workspace
-- **Collections & Nested Folders**: Right-click context menus, recursive endpoint counts, click-to-expand branches, instant search that auto-expands down to matched endpoints, and collapsed-by-default imports.
-- **Collection Configuration Tab**: Click any collection name to configure **Overview (`baseUrl`)**, **Default Auth** (with *"Apply Inherit to All"*), **Inherited Headers**, and **Collection Variables** with Postman-style **Initial Value (exported)** vs **Current Value (local-only, never exported)** + duplicate active variable detection.
-- **Multi-Tab Workflow & Session Persistence**: Open multiple Request and Collection tabs simultaneously, drag the vertical/horizontal splitter freely, and reopen Smeagol with all open tabs, unsaved drafts, and split layout restored (`Ctrl+Shift+T` reopens closed tabs).
+### Local-First Workspace
+- **Collections, Nested Folders & Saved Examples (`e.g.`)**: Right-click context menus, clickable breadcrumbs (`Collection > Folder > Request`), recursive endpoint counts, saved mock responses under each request with dedicated example tabs, and instant search.
+- **Collection Configuration Tab**: Click any collection name to configure **Overview (`baseUrl`)**, **Default Auth** (with *"Apply Inherit to All"*), **Inherited Headers**, and **Collection Variables** with **Initial Value (exported)** vs **Current Value (local-only, never exported)** + duplicate active variable detection.
+- **Right Documentation & Code Generator Drawer**: View/edit request Markdown documentation and saved examples, or generate ready-to-paste code snippets in **cURL, Bash, Python, Go, PHP, JavaScript, Node.js, Rust, Java, C#, HTTPie, and Raw HTTP**.
+- **Multi-Tab Workflow & Session Persistence**: Open multiple Request, Collection, and Example tabs simultaneously, drag the vertical/horizontal splitter freely, and reopen Smeagol with all open tabs, unsaved drafts, and split layout restored (`Ctrl+Shift+T` reopens closed tabs).
 
 ### Request Builder & Response Viewer
 - **Params**: Query parameters bidirectionally synced with the URL + auto-detected path variables (`:id` and `{id}`).
@@ -56,7 +58,7 @@ Click **`Carga`** on any HTTP request tab to run high-concurrency load tests dir
 | :--- | :---: | :---: |
 | **OpenAPI 3.0 / 3.1 (YAML & JSON)** | ✅ (with `$ref`, tags, auth & schema examples) | ✅ (OpenAPI 3.0.3 YAML & JSON) |
 | **Swagger 2.0 (YAML & JSON)** | ✅ | — |
-| **Postman Collection v2.1 (JSON)** | ✅ | ✅ |
+| **Collection v2.1 (JSON)** | ✅ | ✅ |
 | **Smeagol Native (YAML & JSON)** | ✅ | ✅ (strips local `current_value`) |
 | **cURL Command** | ✅ | ✅ |
 
@@ -94,7 +96,7 @@ Try importing the included example files right away via **Importar**:
 
 ### Run Tests & Performance Benchmarks
 ```bash
-# Integration test suite (OpenAPI, Swagger, Postman, cURL, real local HTTP echo server)
+# Integration test suite (OpenAPI, Swagger, Collection v2.1, cURL, real local HTTP echo server)
 cargo test --test integration_tests
 
 # Heavy load & stress benchmark suite (1,000 concurrent GETs, 10,000 POSTs, 130k-line JSON, 500-route OpenAPI)
@@ -115,22 +117,26 @@ src/
 ├── http_client.rs         # Async reqwest engine with keep-alive Client pooling
 ├── websocket_client.rs    # Async tokio-tungstenite WebSocket client
 ├── load_test.rs           # High-concurrency load testing engine & percentiles
-├── assertions.rs          # Offline Postman-style response assertions
-├── importers.rs           # OpenAPI 3.x, Swagger 2.0, Postman v2.1, Smeagol, cURL importers
-├── exporters.rs           # OpenAPI 3.0.3 (YAML/JSON), Postman v2.1, Smeagol, cURL exporters
+├── assertions.rs          # Offline response assertions engine
+├── codegen.rs             # Multi-language code snippet generator (cURL, Bash, Python, Go, PHP, etc.)
+├── i18n.rs                # Internationalization (EN default + automatic OS locale detection)
+├── importers.rs           # OpenAPI 3.x, Swagger 2.0, Collection v2.1, Smeagol, cURL importers
+├── exporters.rs           # OpenAPI 3.0.3 (YAML/JSON), Collection v2.1, Smeagol, cURL exporters
 ├── json_viewer.rs         # Flat line-indexed foldable JSON document model
 ├── syntax.rs              # JSON syntax highlighting & formatting helpers
 └── ui/
     ├── mod.rs             # Main SmeagolApp, tab strip, resizable splitters, shortcuts
     ├── theme.rs           # Dark & Light design system (Palette, typography, spacing)
     ├── widgets.rs         # Custom pills, underline tabs, vector icons, responsive tables
-    ├── sidebar.rs         # Collections tree, History, Cookie Jar
-    ├── collection_panel.rs# Postman-style Collection config tab (Overview/Auth/Headers/Vars)
-    ├── request_panel.rs   # Request composer, Params, Auth, Headers, Body, Tests, Settings
+    ├── sidebar.rs         # Collections tree (with saved examples), History, Cookie Jar
+    ├── collection_panel.rs# Collection config tab (Overview/Auth/Headers/Vars)
+    ├── example_panel.rs   # Dedicated saved response / mock example viewer & editor tab
+    ├── right_panel.rs     # Right drawer for request documentation and code snippet generation
+    ├── request_panel.rs   # Request composer, breadcrumb, Params, Auth, Headers, Body, Tests, Settings
     ├── response_panel.rs  # Foldable line-numbered JSON/Raw viewer, Headers, Cookies, Tests
     ├── websocket_panel.rs # Live WebSocket messaging panel
     ├── load_test_modal.rs # Interactive Load / Stress Test dashboard
-    └── modals.rs          # Import, Export, Environments, cURL, Save, and About dialogs
+    └── modals.rs          # Import, Export, Environments, Settings, Save, and About dialogs
 ```
 
 ---

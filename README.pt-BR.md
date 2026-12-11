@@ -3,7 +3,7 @@
 # Smeagol
 
 **Cliente de APIs rápido e 100% local/offline desenvolvido em Rust + `egui`.**  
-Produtividade estilo Postman — sem nuvem, sem conta e sem telemetria.
+Ambiente completo de APIs — sem nuvem, sem conta e sem telemetria.
 
 [![Rust](https://img.shields.io/badge/Rust-Edition%202024-orange?logo=rust)](https://www.rust-lang.org/)
 [![egui](https://img.shields.io/badge/GUI-egui%20%2F%20eframe-56b6c2)](https://github.com/emilk/egui)
@@ -19,9 +19,10 @@ Produtividade estilo Postman — sem nuvem, sem conta e sem telemetria.
 
 Clientes de API modernos exigem login obrigatório, sincronizam segredos na nuvem e consomem centenas de MB de RAM com Electron. O **Smeagol** roda nativamente em **Rust**, mantendo tudo exclusivamente na sua máquina:
 
-- **100% Local e Privado** — Coleções, ambientes, variáveis, cookies, histórico e abas abertas ficam salvos localmente em `~/.local/share/smeagol/workspace.json` com gravação atômica.
+- **100% Local e Privado** — Coleções, ambientes, variáveis, cookies, histórico e abas abertas ficam salvos localmente em `~/.local/share/smeagol/workspace.json` com gravação atômica e permissões restritas (`0600`) no Unix.
 - **Performance Nativa** — Construído com `eframe`/`egui` + `tokio` + `reqwest`, com pool de conexões HTTP Keep-Alive e renderização virtualizada para JSONs gigantes.
-- **Padrões Abertos** — Importação e exportação completas de **OpenAPI 3.0/3.1 (YAML e JSON)**, **Swagger 2.0**, **Postman Collection v2.1**, **Smeagol Nativo (YAML/JSON)** e **cURL**.
+- **Padrões Abertos** — Importação e exportação completas de **OpenAPI 3.0/3.1 (YAML e JSON)**, **Swagger 2.0**, **Collection v2.1 (JSON)**, **Smeagol Nativo (YAML/JSON)** e **cURL**.
+- **Idioma Automático** — Padrão em **Inglês**, alternando automaticamente para **Português (Brasil)** conforme o sistema operacional (com opção manual em **Configurações**).
 
 ---
 
@@ -32,7 +33,7 @@ Clientes de API modernos exigem login obrigatório, sincronizam segredos na nuve
 - **GraphQL**: Editor dedicado para Query + Variáveis JSON com montagem automática do payload.
 - **WebSocket (`ws://` / `wss://`)**: Conexão ao vivo, headers customizados, envio de mensagens texto/JSON e log em tempo real.
 
-### Workspace Estilo Postman
+### Workspace Local-First
 - **Coleções e Pastas Aninhadas**: Menus de contexto no botão direito, contagem recursiva de endpoints em subpastas, clique direto nos galhos para expandir/recolher, importação já minimizada e busca que abre automaticamente direto nos endpoints encontrados.
 - **Tela de Configuração da Coleção**: Clique no nome de qualquer coleção para abrir uma aba dedicada com **Visão Geral (`baseUrl`)**, **Auth Padrão** (com botão *"Aplicar 'Herdar da Coleção' em todas"*), **Headers Herdados** e **Variáveis da Coleção** com **Valor (Exportado)** vs **Valor Corrente (Local — nunca exportado)** + detecção visual em amarelo (`!`) de variáveis duplicadas ativas.
 - **Múltiplas Abas e Persistência de Sessão**: Trabalhe com várias abas de Requisições e Coleções, redimensione livremente o divisor (Empilhado ou Lado a Lado) e reabra o programa exatamente com as mesmas abas, rascunhos não salvos e layout (`Ctrl+Shift+T` reabre abas fechadas).
@@ -56,7 +57,7 @@ Clique em **`Carga`** em qualquer aba HTTP para disparar testes de stress direta
 | :--- | :---: | :---: |
 | **OpenAPI 3.0 / 3.1 (YAML e JSON)** | ✅ (resolve `$ref`, tags, auth e gera exemplos de schema) | ✅ (OpenAPI 3.0.3 YAML e JSON) |
 | **Swagger 2.0 (YAML e JSON)** | ✅ | — |
-| **Postman Collection v2.1 (JSON)** | ✅ | ✅ |
+| **Collection v2.1 (JSON)** | ✅ | ✅ |
 | **Smeagol Nativo (YAML e JSON)** | ✅ | ✅ (omite `current_value` local) |
 | **Comando cURL** | ✅ | ✅ |
 
@@ -94,7 +95,7 @@ Teste a importação imediatamente pelo botão **Importar** usando os arquivos e
 
 ### Rodar Testes e Benchmarks de Performance
 ```bash
-# Testes de integração (OpenAPI, Swagger, Postman, cURL e servidor HTTP local real)
+# Testes de integração (OpenAPI, Swagger, Collection v2.1, cURL e servidor HTTP local real)
 cargo test --test integration_tests
 
 # Bateria de benchmark pesado (1.000 GETs, 10.000 POSTs, JSON de 130 mil linhas, OpenAPI com 500 rotas)
@@ -116,8 +117,8 @@ src/
 ├── websocket_client.rs    # Cliente WebSocket assíncrono tokio-tungstenite
 ├── load_test.rs           # Motor de teste de carga concorrente e cálculo de percentis
 ├── assertions.rs          # Motor de asserções / testes offline
-├── importers.rs           # Importadores OpenAPI 3.x, Swagger 2.0, Postman v2.1, Smeagol e cURL
-├── exporters.rs           # Exportadores OpenAPI 3.0.3 (YAML/JSON), Postman v2.1, Smeagol e cURL
+├── importers.rs           # Importadores OpenAPI 3.x, Swagger 2.0, Collection v2.1, Smeagol e cURL
+├── exporters.rs           # Exportadores OpenAPI 3.0.3 (YAML/JSON), Collection v2.1, Smeagol e cURL
 ├── json_viewer.rs         # Modelo indexado por linha para JSON dobrável
 ├── syntax.rs              # Syntax highlight e formatação JSON
 └── ui/

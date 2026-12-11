@@ -1,40 +1,53 @@
 pub mod collection_panel;
+pub mod example_panel;
 pub mod load_test_modal;
 pub mod modals;
 pub mod request_panel;
 pub mod response_panel;
+pub mod right_panel;
 pub mod sidebar;
 pub mod theme;
 pub mod websocket_panel;
 pub mod widgets;
 
-use crate::exporters::{ExportFormat, export_curl};
 use crate::http_client::{RequestExecutionContext, execute_http_request};
+use crate::i18n::{is_pt, set_active_language, tr};
 use crate::json_viewer::JsonTreeDoc;
 use crate::load_test::{LoadTestConfig, LoadTestEvent, run_load_test};
 use crate::models::{
-    ApiRequest, ApiResponse, AuthConfig, Collection, Folder, HistoryEntry, HttpMethod, KeyValue,
-    SavedTab, WorkspaceData, WsMessage,
+    ApiRequest, ApiResponse, AuthConfig, BodyMode, Collection, Folder, HistoryEntry, HttpMethod,
+    KeyValue, RawContentType, SavedExample, SavedTab, WorkspaceData, WsMessage,
 };
 use crate::storage::{load_workspace, save_workspace, workspace_file_path};
 use crate::ui::collection_panel::{
     COLLECTION_BADGE_COLOR, CollectionPanelAction, CollectionSubTab,
     set_inherit_auth_on_all_requests, show_collection_panel,
 };
+use crate::ui::example_panel::{ExamplePanelAction, ExamplePanelViewState, show_example_panel};
 use crate::ui::load_test_modal::{LoadTestModalAction, LoadTestModalState, show_load_test_modal};
 use crate::ui::modals::{
-    CurlModalState, EnvModalState, ExportModalState, ImportModalResult, ImportModalState,
-    ImportMode, SaveTargetAction, SaveToCollectionModalState, show_about_modal, show_curl_modal,
-    show_environments_modal, show_export_modal, show_import_modal, show_save_to_collection_modal,
+    EnvModalState, ExportModalState, ImportModalResult, ImportModalState, ImportMode,
+    SaveTargetAction, SaveToCollectionModalState, show_about_modal, show_environments_modal,
+    show_export_modal, show_import_modal, show_save_to_collection_modal, show_settings_modal,
 };
-use crate::ui::request_panel::{RequestBarAction, RequestSubTab, show_request_panel};
-use crate::ui::response_panel::{ResponseSubTab, show_response_panel};
-use crate::ui::sidebar::{SidebarAction, SidebarState, collapse_collection_tree, show_sidebar};
-use crate::ui::theme::{ACCENT_ORANGE, Palette, SUCCESS_GREEN, apply_theme, method_color};
+use crate::ui::request_panel::{
+    BreadcrumbSegment, RequestBarAction, RequestSubTab, show_request_panel,
+};
+use crate::ui::response_panel::{ResponsePanelAction, ResponseSubTab, show_response_panel};
+use crate::ui::right_panel::{
+    RightDrawerTab, RightPanelAction, RightPanelState, show_right_drawer, show_right_rail,
+};
+use crate::ui::sidebar::{
+    SidebarAction, SidebarState, SidebarTab, collapse_collection_tree, expand_collection_path,
+    expand_request_tree, show_sidebar,
+};
+use crate::ui::theme::{
+    ACCENT_ORANGE, INFO_BLUE, Palette, SUCCESS_GREEN, apply_theme, method_color, status_color,
+};
 use crate::ui::websocket_panel::{WsPanelAction, show_websocket_panel};
 use crate::ui::widgets::{
-    badge_pill, icon_env_button, icon_info_button, icon_split_button, icon_theme_button,
-    paint_brand_mark, splitter_handle,
+    badge_pill, icon_env_button, icon_info_button, icon_settings_button, icon_split_button,
+    icon_theme_button, paint_brand_mark, splitter_handle,
 };
 use crate::variables::{build_variable_map, interpolate};
 use crate::websocket_client::{WsCommand, WsEvent, WsHandle, spawn_websocket};
@@ -63,6 +76,8 @@ struct RequestTab {
     response: Option<ApiResponse>,
     resp_json_doc: Option<JsonTreeDoc>,
     resp_collapsed_lines: HashSet<usize>,
+    viewing_example_id: Option<Uuid>,
+    viewing_example_name: Option<String>,
     last_error: Option<String>,
     in_flight: Option<InFlightRequest>,
     ws_handle: Option<WsHandle>,
@@ -88,11 +103,65 @@ impl RequestTab {
             response: None,
             resp_json_doc: None,
             resp_collapsed_lines: HashSet::new(),
+            viewing_example_id: None,
+            viewing_example_name: None,
             last_error: None,
             in_flight: None,
             ws_handle: None,
             ws_messages: Vec::new(),
             ws_outgoing: String::new(),
+        }
+    }
+
+    fn load_example_preview(&mut self, ex: &SavedExample) {
+        let headers: Vec<(String, String)> = ex
+            .response_headers
+            .iter()
+            .map(|h| (h.key.clone(), h.value.clone()))
+            .collect();
+        let content_type = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| match ex.preview_language.to_ascii_lowercase().as_str() {
+                "json" => "application/json".to_string(),
+                "xml" => "application/xml".to_string(),
+                "html" => "text/html".to_string(),
+                _ => "text/plain".to_string(),
+            });
+        let body_bytes = ex.response_body.as_bytes().to_vec();
+        let size_bytes = body_bytes.len();
+        let resp = ApiResponse {
+            status: ex.status_code.unwrap_or(0),
+            status_text: ex.status_text.clone(),
+            duration_ms: 0,
+            size_bytes,
+            headers,
+            cookies: Vec::new(),
+            body_bytes,
+            body_text: ex.response_body.clone(),
+            content_type,
+            final_url: ex.request_url.clone(),
+            http_version: "Exemplo".to_string(),
+            assertion_results: Vec::new(),
+            timestamp: Utc::now(),
+        };
+        self.resp_json_doc = JsonTreeDoc::parse(&resp.body_text);
+        self.resp_collapsed_lines.clear();
+        self.response = Some(resp);
+        self.viewing_example_id = Some(ex.id);
+        self.viewing_example_name = Some(ex.name.clone());
+        self.last_error = None;
+        self.resp_sub_tab = ResponseSubTab::Body;
+    }
+
+    fn clear_example_preview(&mut self) {
+        if self.viewing_example_id.is_some() {
+            self.viewing_example_id = None;
+            self.viewing_example_name = None;
+            self.response = None;
+            self.resp_json_doc = None;
+            self.resp_collapsed_lines.clear();
         }
     }
 }
@@ -102,9 +171,47 @@ struct CollectionTab {
     sub_tab: CollectionSubTab,
 }
 
+struct ExampleTab {
+    collection_id: Option<Uuid>,
+    request_id: Uuid,
+    request_name: String,
+    example: SavedExample,
+    view: ExamplePanelViewState,
+    dirty: bool,
+}
+
+impl ExampleTab {
+    fn new(
+        collection_id: Option<Uuid>,
+        request_id: Uuid,
+        request_name: String,
+        example: SavedExample,
+    ) -> Self {
+        let view = ExamplePanelViewState::from_example(&example);
+        Self {
+            collection_id,
+            request_id,
+            request_name,
+            example,
+            view,
+            dirty: false,
+        }
+    }
+}
+
 enum WorkspaceTab {
     Request(RequestTab),
     Collection(CollectionTab),
+    Example(ExampleTab),
+}
+
+enum ActiveTabKind {
+    Request(Option<Uuid>),
+    Collection(Uuid),
+    Example {
+        collection_id: Option<Uuid>,
+        request_id: Uuid,
+    },
 }
 
 pub struct SmeagolApp {
@@ -117,12 +224,13 @@ pub struct SmeagolApp {
     split_fraction: f32,
     theme_applied: bool,
     sidebar_state: SidebarState,
+    right_panel: RightPanelState,
     import_modal: ImportModalState,
     export_modal: ExportModalState,
     env_modal: EnvModalState,
-    curl_modal: CurlModalState,
     save_modal: SaveToCollectionModalState,
     load_test_modal: LoadTestModalState,
+    settings_open: bool,
     about_open: bool,
     toast: Option<(String, Instant)>,
 }
@@ -130,6 +238,7 @@ pub struct SmeagolApp {
 impl SmeagolApp {
     pub fn new(runtime: tokio::runtime::Runtime) -> Self {
         let workspace = load_workspace();
+        set_active_language(workspace.language.resolve());
 
         // Restore previously open tabs from local workspace.json
         let mut tabs: Vec<WorkspaceTab> = Vec::new();
@@ -162,6 +271,27 @@ impl SmeagolApp {
                             collection_id: *collection_id,
                             sub_tab: CollectionSubTab::Overview,
                         }));
+                    }
+                }
+                SavedTab::Example {
+                    collection_id,
+                    request_id,
+                    example_id,
+                } => {
+                    if let Some(cid) = collection_id {
+                        if let Some(col) = workspace.collections.iter().find(|c| c.id == *cid) {
+                            if let Some(req) = col.find_request(*request_id) {
+                                if let Some(ex) = req.examples.iter().find(|e| e.id == *example_id)
+                                {
+                                    tabs.push(WorkspaceTab::Example(ExampleTab::new(
+                                        Some(*cid),
+                                        req.id,
+                                        req.name.clone(),
+                                        ex.clone(),
+                                    )));
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -200,12 +330,13 @@ impl SmeagolApp {
             split_fraction,
             theme_applied: false,
             sidebar_state: SidebarState::default(),
+            right_panel: RightPanelState::default(),
             import_modal: ImportModalState::default(),
             export_modal: ExportModalState::default(),
             env_modal: EnvModalState::default(),
-            curl_modal: CurlModalState::default(),
             save_modal: SaveToCollectionModalState::default(),
             load_test_modal: LoadTestModalState::default(),
+            settings_open: false,
             about_open: false,
             toast: None,
         }
@@ -224,6 +355,11 @@ impl SmeagolApp {
             },
             WorkspaceTab::Collection(c) => SavedTab::Collection {
                 collection_id: c.collection_id,
+            },
+            WorkspaceTab::Example(e) => SavedTab::Example {
+                collection_id: e.collection_id,
+                request_id: e.request_id,
+                example_id: e.example.id,
             },
         }
     }
@@ -246,12 +382,15 @@ impl SmeagolApp {
         }
         self.sync_tabs_to_workspace();
         if let Err(e) = save_workspace(&self.workspace) {
-            self.set_toast(format!("Aviso ao salvar localmente: {e}"));
+            self.set_toast(format!(
+                "{}: {e}",
+                tr("Local save warning", "Aviso ao salvar localmente")
+            ));
         }
     }
 
     fn close_tab_at(&mut self, idx: usize) {
-        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+        if idx >= self.tabs.len() {
             return;
         }
         let removed = self.tabs.remove(idx);
@@ -268,7 +407,13 @@ impl SmeagolApp {
                 let _ = ws.cmd_tx.send(WsCommand::Close);
             }
         }
-        if self.active_tab >= self.tabs.len() {
+        if self.tabs.is_empty() {
+            self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
+                None,
+                ApiRequest::blank(),
+            )));
+            self.active_tab = 0;
+        } else if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
         } else if idx < self.active_tab {
             self.active_tab = self.active_tab.saturating_sub(1);
@@ -302,6 +447,29 @@ impl SmeagolApp {
                     .any(|c| c.id == collection_id)
                 {
                     self.open_or_focus_collection(collection_id);
+                }
+            }
+            SavedTab::Example {
+                collection_id,
+                request_id,
+                example_id,
+            } => {
+                if let Some(cid) = collection_id {
+                    if let Some((req_name, ex)) = self
+                        .workspace
+                        .collections
+                        .iter()
+                        .find(|c| c.id == cid)
+                        .and_then(|c| c.find_request(request_id))
+                        .and_then(|r| {
+                            r.examples
+                                .iter()
+                                .find(|e| e.id == example_id)
+                                .map(|ex| (r.name.clone(), ex.clone()))
+                        })
+                    {
+                        self.open_or_focus_example(Some(cid), request_id, req_name, ex);
+                    }
                 }
             }
         }
@@ -349,7 +517,11 @@ impl SmeagolApp {
                     Err(mpsc::TryRecvError::Disconnected) => {
                         completed_result = Some((
                             flight.sent_request.clone(),
-                            Err("Requisição cancelada ou encerrada inesperadamente.".to_string()),
+                            Err(tr(
+                                "Request cancelled or terminated unexpectedly.",
+                                "Requisição cancelada ou encerrada inesperadamente.",
+                            )
+                            .to_string()),
                         ));
                     }
                     Err(mpsc::TryRecvError::Empty) => {}
@@ -371,6 +543,8 @@ impl SmeagolApp {
                         new_cookies.extend(resp.cookies.clone());
                         tab.resp_json_doc = JsonTreeDoc::parse(&resp.body_text);
                         tab.resp_collapsed_lines.clear();
+                        tab.viewing_example_id = None;
+                        tab.viewing_example_name = None;
                         tab.response = Some(resp);
                         tab.last_error = None;
                     }
@@ -396,7 +570,12 @@ impl SmeagolApp {
                             ws.connected = true;
                         }
                         WsEvent::Message(msg) => {
+                            const MAX_WS_MESSAGES: usize = 2000;
                             tab.ws_messages.push(msg);
+                            if tab.ws_messages.len() > MAX_WS_MESSAGES {
+                                let drain = tab.ws_messages.len() - MAX_WS_MESSAGES;
+                                tab.ws_messages.drain(0..drain);
+                            }
                         }
                         WsEvent::Disconnected(reason) => {
                             ws.connected = false;
@@ -476,6 +655,8 @@ impl SmeagolApp {
             if let Some(old) = tab.in_flight.take() {
                 old.handle.abort();
             }
+            tab.viewing_example_id = None;
+            tab.viewing_example_name = None;
             tab.last_error = None;
             tab.in_flight = Some(InFlightRequest {
                 rx,
@@ -489,7 +670,13 @@ impl SmeagolApp {
         if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab) {
             if let Some(flight) = tab.in_flight.take() {
                 flight.handle.abort();
-                tab.last_error = Some("Requisição cancelada pelo usuário.".to_string());
+                tab.last_error = Some(
+                    tr(
+                        "Request cancelled by user.",
+                        "Requisição cancelada pelo usuário.",
+                    )
+                    .to_string(),
+                );
             }
         }
     }
@@ -550,13 +737,22 @@ impl SmeagolApp {
                 .map(|c| c.has_duplicate_variables())
                 .unwrap_or(false);
             if has_dups {
-                self.set_toast(
+                self.set_toast(tr(
+                    "Cannot save: there are active duplicate variables in this collection.",
                     "Não é possível salvar: existem variáveis duplicadas ativas na coleção.",
-                );
+                ));
                 return;
             }
             self.persist();
-            self.set_toast("Configurações da coleção salvas!");
+            self.set_toast(tr(
+                "Collection settings saved!",
+                "Configurações da coleção salvas!",
+            ));
+            return;
+        }
+
+        if let Some(WorkspaceTab::Example(_)) = self.tabs.get(self.active_tab) {
+            self.save_example_tab(self.active_tab);
             return;
         }
 
@@ -569,7 +765,11 @@ impl SmeagolApp {
                     tab.dirty = false;
                     let name = tab.request.name.clone();
                     self.persist();
-                    self.set_toast(format!("Requisição '{name}' salva!"));
+                    self.set_toast(if is_pt() {
+                        format!("Requisição '{name}' salva!")
+                    } else {
+                        format!("Request '{name}' saved!")
+                    });
                     return;
                 }
             }
@@ -617,7 +817,180 @@ impl SmeagolApp {
         self.persist();
     }
 
-    fn handle_sidebar_actions(&mut self, actions: Vec<SidebarAction>) {
+    fn open_or_focus_example(
+        &mut self,
+        collection_id: Option<Uuid>,
+        request_id: Uuid,
+        request_name: String,
+        example: SavedExample,
+    ) {
+        if let Some(idx) = self.tabs.iter().position(|t| {
+            matches!(
+                t,
+                WorkspaceTab::Example(e)
+                    if e.example.id == example.id && e.request_id == request_id
+            )
+        }) {
+            if self.active_tab != idx {
+                self.active_tab = idx;
+                self.persist();
+            }
+            return;
+        }
+        self.tabs.push(WorkspaceTab::Example(ExampleTab::new(
+            collection_id,
+            request_id,
+            request_name,
+            example,
+        )));
+        self.active_tab = self.tabs.len() - 1;
+        self.persist();
+    }
+
+    fn save_example_tab(&mut self, tab_idx: usize) {
+        let Some(WorkspaceTab::Example(etab)) = self.tabs.get(tab_idx) else {
+            return;
+        };
+        let col_id = etab.collection_id;
+        let req_id = etab.request_id;
+        let updated_ex = etab.example.clone();
+
+        if let Some(cid) = col_id {
+            if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == cid) {
+                if let Some(mut req) = col.find_request(req_id).cloned() {
+                    if let Some(slot) = req.examples.iter_mut().find(|e| e.id == updated_ex.id) {
+                        *slot = updated_ex.clone();
+                    } else {
+                        req.examples.push(updated_ex.clone());
+                    }
+                    col.update_request(&req);
+                }
+            }
+        }
+
+        // Keep any open RequestTab for this request synchronized
+        for wtab in &mut self.tabs {
+            if let WorkspaceTab::Request(rtab) = wtab {
+                if rtab.request.id == req_id {
+                    if let Some(slot) = rtab
+                        .request
+                        .examples
+                        .iter_mut()
+                        .find(|e| e.id == updated_ex.id)
+                    {
+                        *slot = updated_ex.clone();
+                    } else {
+                        rtab.request.examples.push(updated_ex.clone());
+                    }
+                    if rtab.viewing_example_id == Some(updated_ex.id) {
+                        rtab.load_example_preview(&updated_ex);
+                    }
+                }
+            }
+        }
+
+        if let Some(WorkspaceTab::Example(etab)) = self.tabs.get_mut(tab_idx) {
+            etab.dirty = false;
+        }
+        let ex_name = updated_ex.name;
+        self.persist();
+        self.set_toast(if is_pt() {
+            format!("Exemplo '{ex_name}' salvo!")
+        } else {
+            format!("Example '{ex_name}' saved!")
+        });
+    }
+
+    fn delete_example_everywhere(
+        &mut self,
+        collection_id: Option<Uuid>,
+        request_id: Uuid,
+        example_id: Uuid,
+    ) {
+        if let Some(cid) = collection_id {
+            if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == cid) {
+                if let Some(mut req) = col.find_request(request_id).cloned() {
+                    req.examples.retain(|e| e.id != example_id);
+                    col.update_request(&req);
+                }
+            }
+        }
+
+        for wtab in &mut self.tabs {
+            if let WorkspaceTab::Request(rtab) = wtab {
+                if rtab.request.id == request_id {
+                    rtab.request.examples.retain(|e| e.id != example_id);
+                    if rtab.viewing_example_id == Some(example_id) {
+                        rtab.clear_example_preview();
+                    }
+                }
+            }
+        }
+
+        self.tabs.retain(|t| {
+            !matches!(
+                t,
+                WorkspaceTab::Example(e) if e.request_id == request_id && e.example.id == example_id
+            )
+        });
+        if self.tabs.is_empty() {
+            self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
+                None,
+                ApiRequest::blank(),
+            )));
+            self.active_tab = 0;
+        } else if self.active_tab >= self.tabs.len() {
+            self.active_tab = self.tabs.len() - 1;
+        }
+        self.persist();
+        self.set_toast(tr("Example removed.", "Exemplo removido."));
+    }
+
+    fn save_live_response_as_example(&mut self, ctx: &egui::Context) {
+        let Some(WorkspaceTab::Request(tab)) = self.tabs.get(self.active_tab) else {
+            return;
+        };
+        let Some(resp) = tab.response.as_ref() else {
+            return;
+        };
+        let col_id = tab.collection_id;
+        let req_id = tab.request.id;
+        let req_name = tab.request.name.clone();
+        let ex = SavedExample::from_live_response(&tab.request, resp);
+        let ex_id = ex.id;
+
+        if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab) {
+            tab.request.examples.push(ex.clone());
+            if col_id.is_none() {
+                tab.dirty = true;
+            }
+        }
+
+        if let Some(cid) = col_id {
+            let mut folder_ids = Vec::new();
+            if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == cid) {
+                if let Some(folders) = col.find_request_folder_path(req_id) {
+                    folder_ids = folders.into_iter().map(|(fid, _)| fid).collect();
+                }
+                if let Some(mut saved_req) = col.find_request(req_id).cloned() {
+                    saved_req.examples.push(ex.clone());
+                    col.update_request(&saved_req);
+                }
+            }
+            self.sidebar_state.active_tab = SidebarTab::Collections;
+            expand_collection_path(ctx, cid, &folder_ids);
+            expand_request_tree(ctx, req_id);
+        }
+
+        self.right_panel.expanded_examples.insert(ex_id);
+        self.open_or_focus_example(col_id, req_id, req_name, ex);
+        self.set_toast(tr(
+            "Response saved as example (e.g.)! You can rename or edit the output.",
+            "Resposta salva como exemplo (e.g.)! Você pode renomear ou editar o output.",
+        ));
+    }
+
+    fn handle_sidebar_actions(&mut self, ctx: &egui::Context, actions: Vec<SidebarAction>) {
         let mut changed = false;
         for action in actions {
             match action {
@@ -627,12 +1000,110 @@ impl SmeagolApp {
                 } => {
                     self.open_or_focus_request(Some(collection_id), request);
                 }
+                SidebarAction::OpenExample {
+                    collection_id,
+                    request,
+                    example_id,
+                } => {
+                    if let Some(ex) = request.examples.iter().find(|e| e.id == example_id).cloned()
+                    {
+                        self.open_or_focus_example(
+                            Some(collection_id),
+                            request.id,
+                            request.name,
+                            ex,
+                        );
+                    }
+                }
+                SidebarAction::AddBlankExample {
+                    collection_id,
+                    request_id,
+                } => {
+                    let mut created: Option<(String, SavedExample)> = None;
+                    if let Some(col) = self
+                        .workspace
+                        .collections
+                        .iter_mut()
+                        .find(|c| c.id == collection_id)
+                    {
+                        if let Some(mut req) = col.find_request(request_id).cloned() {
+                            let ex = SavedExample::blank_for(&req);
+                            req.examples.push(ex.clone());
+                            col.update_request(&req);
+                            created = Some((req.name, ex));
+                        }
+                    }
+                    if let Some((req_name, ex)) = created {
+                        for wtab in &mut self.tabs {
+                            if let WorkspaceTab::Request(rtab) = wtab {
+                                if rtab.request.id == request_id {
+                                    rtab.request.examples.push(ex.clone());
+                                }
+                            }
+                        }
+                        expand_request_tree(ctx, request_id);
+                        self.open_or_focus_example(Some(collection_id), request_id, req_name, ex);
+                        self.set_toast(tr(
+                            "New example added to request!",
+                            "Novo exemplo adicionado à requisição!",
+                        ));
+                        changed = true;
+                    }
+                }
+                SidebarAction::DuplicateExample {
+                    collection_id,
+                    request_id,
+                    example_id,
+                } => {
+                    let mut dup: Option<(String, SavedExample)> = None;
+                    if let Some(col) = self
+                        .workspace
+                        .collections
+                        .iter_mut()
+                        .find(|c| c.id == collection_id)
+                    {
+                        if let Some(mut req) = col.find_request(request_id).cloned() {
+                            if let Some(orig) = req.examples.iter().find(|e| e.id == example_id) {
+                                let mut copy = orig.clone();
+                                copy.id = Uuid::new_v4();
+                                copy.name = format!("{} ({})", copy.name, tr("copy", "cópia"));
+                                req.examples.push(copy.clone());
+                                col.update_request(&req);
+                                dup = Some((req.name, copy));
+                            }
+                        }
+                    }
+                    if let Some((req_name, copy)) = dup {
+                        for wtab in &mut self.tabs {
+                            if let WorkspaceTab::Request(rtab) = wtab {
+                                if rtab.request.id == request_id {
+                                    rtab.request.examples.push(copy.clone());
+                                }
+                            }
+                        }
+                        expand_request_tree(ctx, request_id);
+                        self.open_or_focus_example(Some(collection_id), request_id, req_name, copy);
+                        self.set_toast(tr("Example duplicated!", "Exemplo duplicado!"));
+                        changed = true;
+                    }
+                }
+                SidebarAction::DeleteExample {
+                    collection_id,
+                    request_id,
+                    example_id,
+                } => {
+                    self.delete_example_everywhere(Some(collection_id), request_id, example_id);
+                }
                 SidebarAction::NewCollection(name) => {
                     let col = Collection::new(name.clone());
                     let col_id = col.id;
                     self.workspace.collections.push(col);
                     self.open_or_focus_collection(col_id);
-                    self.set_toast(format!("Coleção '{name}' criada."));
+                    self.set_toast(if is_pt() {
+                        format!("Coleção '{name}' criada.")
+                    } else {
+                        format!("Collection '{name}' created.")
+                    });
                     changed = true;
                 }
                 SidebarAction::DeleteCollection(id) => {
@@ -656,17 +1127,15 @@ impl SmeagolApp {
                     if self.active_tab >= self.tabs.len() {
                         self.active_tab = self.tabs.len() - 1;
                     }
-                    self.set_toast("Coleção removida.");
+                    self.set_toast(tr("Collection deleted.", "Coleção removida."));
                     changed = true;
                 }
                 SidebarAction::EditCollectionSettings(id) => {
                     self.open_or_focus_collection(id);
                 }
                 SidebarAction::ExportCollection(id) => {
-                    self.export_modal.collection_id = Some(id);
-                    self.export_modal.format = ExportFormat::OpenApiYaml;
-                    self.export_modal.status_msg = None;
-                    self.export_modal.open = true;
+                    self.export_modal
+                        .open_for(Some(id), &self.workspace.collections);
                 }
                 SidebarAction::NewFolder {
                     collection_id,
@@ -740,7 +1209,7 @@ impl SmeagolApp {
                         if let Some(orig) = col.find_request(request_id).cloned() {
                             let mut dup = orig;
                             dup.id = Uuid::new_v4();
-                            dup.name = format!("{} (Cópia)", dup.name);
+                            dup.name = format!("{} ({})", dup.name, tr("Copy", "Cópia"));
                             col.requests.push(dup.clone());
                             changed = true;
                             self.open_or_focus_request(Some(collection_id), dup);
@@ -867,7 +1336,7 @@ impl eframe::App for SmeagolApp {
                     ui.separator();
 
                     let new_btn = egui::Button::new(
-                        RichText::new("+ Nova Req")
+                        RichText::new(tr("+ New Req", "+ Nova Req"))
                             .color(Color32::WHITE)
                             .strong(),
                     )
@@ -881,8 +1350,11 @@ impl eframe::App for SmeagolApp {
                         self.persist();
                     }
                     if ui
-                        .button("Importar")
-                        .on_hover_text("Importar OpenAPI YAML/JSON, Swagger, Postman ou cURL")
+                        .button(tr("Import", "Importar"))
+                        .on_hover_text(tr(
+                            "Import OpenAPI YAML/JSON, Swagger, Collection v2.1 or cURL",
+                            "Importar OpenAPI YAML/JSON, Swagger, Collection v2.1 ou cURL",
+                        ))
                         .clicked()
                     {
                         self.import_modal.open = true;
@@ -890,30 +1362,43 @@ impl eframe::App for SmeagolApp {
                         self.import_modal.status_msg = None;
                     }
                     if ui
-                        .button("Exportar")
-                        .on_hover_text(
-                            "Exportar Coleção para OpenAPI YAML/JSON, Postman ou Smeagol",
-                        )
+                        .button(tr("Export", "Exportar"))
+                        .on_hover_text(tr(
+                            "Export Collection to OpenAPI YAML/JSON, Collection v2.1 or Smeagol",
+                            "Exportar Coleção para OpenAPI YAML/JSON, Collection v2.1 ou Smeagol",
+                        ))
                         .clicked()
                     {
-                        self.export_modal.open = true;
-                        self.export_modal.status_msg = None;
+                        self.export_modal.open_for(None, &self.workspace.collections);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
 
                         if icon_info_button(ui, palette)
-                            .on_hover_text("Sobre o Smeagol e atalhos de teclado")
+                            .on_hover_text(tr(
+                                "About Smeagol and keyboard shortcuts",
+                                "Sobre o Smeagol e atalhos de teclado",
+                            ))
                             .clicked()
                         {
                             self.about_open = true;
                         }
 
+                        if icon_settings_button(ui, palette)
+                            .on_hover_text(tr(
+                                "Settings (Language, Theme, Layout)",
+                                "Configurações (Idioma, Tema, Layout)",
+                            ))
+                            .clicked()
+                        {
+                            self.settings_open = true;
+                        }
+
                         let theme_tip = if self.workspace.dark_mode {
-                            "Alternar para Tema Claro"
+                            tr("Switch to Light Theme", "Alternar para Tema Claro")
                         } else {
-                            "Alternar para Tema Escuro"
+                            tr("Switch to Dark Theme", "Alternar para Tema Escuro")
                         };
                         if icon_theme_button(ui, self.workspace.dark_mode, palette)
                             .on_hover_text(theme_tip)
@@ -925,9 +1410,15 @@ impl eframe::App for SmeagolApp {
                         }
 
                         let split_tip = if self.horizontal_split {
-                            "Alternar para visualização Empilhada"
+                            tr(
+                                "Switch to Stacked layout",
+                                "Alternar para visualização Empilhada",
+                            )
                         } else {
-                            "Alternar para visualização Lado a Lado"
+                            tr(
+                                "Switch to Side-by-Side layout",
+                                "Alternar para visualização Lado a Lado",
+                            )
                         };
                         if icon_split_button(ui, self.horizontal_split, palette)
                             .on_hover_text(split_tip)
@@ -940,18 +1431,22 @@ impl eframe::App for SmeagolApp {
                         ui.separator();
 
                         if icon_env_button(ui, palette)
-                            .on_hover_text("Gerenciar Ambientes e Variáveis Globais")
+                            .on_hover_text(tr(
+                                "Manage Environments and Global Variables",
+                                "Gerenciar Ambientes e Variáveis Globais",
+                            ))
                             .clicked()
                         {
                             self.env_modal.open = true;
                         }
 
+                        let no_env_label = tr("No Environment", "Sem Ambiente");
                         let active_env_name = self
                             .workspace
                             .active_environment_id
                             .and_then(|id| self.workspace.environments.iter().find(|e| e.id == id))
                             .map(|e| e.name.as_str())
-                            .unwrap_or("Sem Ambiente");
+                            .unwrap_or(no_env_label);
 
                         let prev_env = self.workspace.active_environment_id;
                         egui::ComboBox::from_id_salt("active_env_combo")
@@ -961,7 +1456,7 @@ impl eframe::App for SmeagolApp {
                                 ui.selectable_value(
                                     &mut self.workspace.active_environment_id,
                                     None,
-                                    "Sem Ambiente",
+                                    no_env_label,
                                 );
                                 for env in &self.workspace.environments {
                                     ui.selectable_value(
@@ -1002,7 +1497,8 @@ impl eframe::App for SmeagolApp {
                     } else {
                         ui.label(
                             RichText::new(format!(
-                                "Workspace local: {}",
+                                "{}: {}",
+                                tr("Local workspace", "Workspace local"),
                                 workspace_file_path().display()
                             ))
                             .size(11.0)
@@ -1012,9 +1508,10 @@ impl eframe::App for SmeagolApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            RichText::new(
+                            RichText::new(tr(
+                                "Ctrl+Enter Send   ·   Ctrl+S Save   ·   Ctrl+T New Tab",
                                 "Ctrl+Enter Enviar   ·   Ctrl+S Salvar   ·   Ctrl+T Nova Aba",
-                            )
+                            ))
                             .size(11.0)
                             .color(palette.text_muted),
                         );
@@ -1023,9 +1520,10 @@ impl eframe::App for SmeagolApp {
             });
 
         // Left Resizable Sidebar
-        let active_req_id = match self.tabs.get(self.active_tab) {
-            Some(WorkspaceTab::Request(r)) => Some(r.request.id),
-            _ => None,
+        let (active_req_id, active_example_id) = match self.tabs.get(self.active_tab) {
+            Some(WorkspaceTab::Request(r)) => (Some(r.request.id), r.viewing_example_id),
+            Some(WorkspaceTab::Example(e)) => (Some(e.request_id), Some(e.example.id)),
+            _ => (None, None),
         };
         let active_col_tab_id = match self.tabs.get(self.active_tab) {
             Some(WorkspaceTab::Collection(c)) => Some(c.collection_id),
@@ -1051,6 +1549,7 @@ impl eframe::App for SmeagolApp {
                     &self.workspace.history,
                     &self.workspace.cookies,
                     active_req_id,
+                    active_example_id,
                     active_col_tab_id,
                     palette,
                 )
@@ -1058,7 +1557,101 @@ impl eframe::App for SmeagolApp {
             .inner;
 
         if !sidebar_actions.is_empty() {
-            self.handle_sidebar_actions(sidebar_actions);
+            self.handle_sidebar_actions(&ctx, sidebar_actions);
+        }
+
+        // Right Utility Sidebar (slim icon rail + collapsible resizable drawer)
+        let active_req_col = match self.tabs.get(self.active_tab) {
+            Some(WorkspaceTab::Request(r)) => Some(r.collection_id),
+            _ => None,
+        };
+        if let Some(col_id) = active_req_col {
+            let right_vars = self.variables_for(col_id);
+            let right_auth = self.inherited_auth_for(col_id);
+            let right_headers = self.inherited_headers_for(col_id);
+
+            let rail_frame = Frame::new()
+                .fill(palette.sidebar)
+                .stroke(Stroke::new(1.0, palette.border))
+                .inner_margin(Margin::symmetric(4, 6));
+
+            egui::Panel::right("right_icon_rail")
+                .frame(rail_frame)
+                .resizable(false)
+                .exact_size(40.0)
+                .show(ui, |ui| {
+                    if let Some(WorkspaceTab::Request(tab)) = self.tabs.get(self.active_tab) {
+                        show_right_rail(ui, &mut self.right_panel, &tab.request, palette);
+                    }
+                });
+
+            let mut right_action = RightPanelAction::None;
+            if self.right_panel.active_tab.is_some() {
+                let drawer_frame = Frame::new()
+                    .fill(palette.sidebar)
+                    .stroke(Stroke::new(1.0, palette.border))
+                    .inner_margin(Margin::same(10));
+
+                egui::Panel::right("right_drawer")
+                    .frame(drawer_frame)
+                    .resizable(true)
+                    .default_size(390.0)
+                    .min_size(280.0)
+                    .max_size(680.0)
+                    .show(ui, |ui| {
+                        if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab)
+                        {
+                            let live_resp = if tab.viewing_example_id.is_none() {
+                                tab.response.as_ref()
+                            } else {
+                                None
+                            };
+                            right_action = show_right_drawer(
+                                ui,
+                                &mut self.right_panel,
+                                &mut tab.request,
+                                live_resp,
+                                &mut tab.dirty,
+                                &right_vars,
+                                &right_auth,
+                                &right_headers,
+                                palette,
+                            );
+                        }
+                    });
+            }
+
+            match right_action {
+                RightPanelAction::Toast(msg) => self.set_toast(msg),
+                RightPanelAction::LoadExampleIntoRequest(ex) => {
+                    if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab) {
+                        tab.request.method = ex.request_method;
+                        if !ex.request_url.trim().is_empty() {
+                            tab.request.url = ex.request_url;
+                        }
+                        if !ex.request_headers.is_empty() {
+                            tab.request.headers = ex.request_headers;
+                        }
+                        if !ex.request_body.trim().is_empty() {
+                            tab.request.body.mode = BodyMode::Raw;
+                            tab.request.body.raw_type =
+                                if crate::syntax::try_pretty_json(&ex.request_body).is_some() {
+                                    RawContentType::Json
+                                } else {
+                                    RawContentType::Text
+                                };
+                            tab.request.body.raw_content = ex.request_body;
+                        }
+                        tab.dirty = true;
+                    }
+                    self.set_toast(if is_pt() {
+                        format!("Exemplo '{}' carregado na requisição!", ex.name)
+                    } else {
+                        format!("Example '{}' loaded into request!", ex.name)
+                    });
+                }
+                RightPanelAction::None => {}
+            }
         }
 
         // Main Central Workspace
@@ -1069,7 +1662,7 @@ impl eframe::App for SmeagolApp {
         egui::CentralPanel::default()
             .frame(central_frame)
             .show(ui, |ui| {
-                // Single-row horizontally scrollable Postman-style Tab Bar
+                // Single-row horizontally scrollable Tab Bar
                 let mut switch_to_idx: Option<usize> = None;
                 let mut close_idx: Option<usize> = None;
                 let mut new_tab_clicked = false;
@@ -1099,8 +1692,21 @@ impl eframe::App for SmeagolApp {
                                             .iter()
                                             .find(|c| c.id == ctab.collection_id)
                                             .map(|c| c.name.clone())
-                                            .unwrap_or_else(|| "Coleção".to_string());
+                                            .unwrap_or_else(|| tr("Collection", "Coleção").to_string());
                                         ("COL".to_string(), COLLECTION_BADGE_COLOR, col_name)
+                                    }
+                                    WorkspaceTab::Example(etab) => {
+                                        let dirty_mark = if etab.dirty { " •" } else { "" };
+                                        let col = etab
+                                            .example
+                                            .status_code
+                                            .map(status_color)
+                                            .unwrap_or(INFO_BLUE);
+                                        (
+                                            "e.g.".to_string(),
+                                            col,
+                                            format!("{}{dirty_mark}", etab.example.name),
+                                        )
                                     }
                                 };
 
@@ -1160,17 +1766,17 @@ impl eframe::App for SmeagolApp {
                                         {
                                             switch_to_idx = Some(idx);
                                         }
-                                        if self.tabs.len() > 1
-                                            && ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        RichText::new("×")
-                                                            .size(13.0)
-                                                            .color(palette.text_muted),
-                                                    )
-                                                    .frame(false),
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new("×")
+                                                        .size(13.0)
+                                                        .color(palette.text_muted),
                                                 )
-                                                .clicked()
+                                                .frame(false),
+                                            )
+                                            .on_hover_text(tr("Close tab (Ctrl+W)", "Fechar aba (Ctrl+W)"))
+                                            .clicked()
                                         {
                                             close_idx = Some(idx);
                                         }
@@ -1196,7 +1802,7 @@ impl eframe::App for SmeagolApp {
                                     [28.0, 26.0],
                                     egui::Button::new(RichText::new("+").strong()),
                                 )
-                                .on_hover_text("Nova aba (Ctrl+T)")
+                                .on_hover_text(tr("New tab (Ctrl+T)", "Nova aba (Ctrl+T)"))
                                 .clicked()
                             {
                                 new_tab_clicked = true;
@@ -1228,19 +1834,48 @@ impl eframe::App for SmeagolApp {
 
                 // Active tab content
                 let active_kind = self.tabs.get(self.active_tab).map(|t| match t {
-                    WorkspaceTab::Request(r) => Ok(r.collection_id),
-                    WorkspaceTab::Collection(c) => Err(c.collection_id),
+                    WorkspaceTab::Request(r) => ActiveTabKind::Request(r.collection_id),
+                    WorkspaceTab::Collection(c) => ActiveTabKind::Collection(c.collection_id),
+                    WorkspaceTab::Example(e) => ActiveTabKind::Example {
+                        collection_id: e.collection_id,
+                        request_id: e.request_id,
+                    },
                 });
 
                 match active_kind {
-                    Some(Ok(active_col_id)) => {
+                    Some(ActiveTabKind::Request(active_col_id)) => {
                         let vars = self.variables_for(active_col_id);
-                        let inherited_auth = self.inherited_auth_for(active_col_id);
-                        let inherited_headers = self.inherited_headers_for(active_col_id);
+                        let active_req_uuid = match self.tabs.get(self.active_tab) {
+                            Some(WorkspaceTab::Request(t)) => Some(t.request.id),
+                            _ => None,
+                        };
+                        let mut breadcrumb: Vec<BreadcrumbSegment> = Vec::new();
+                        if let Some(cid) = active_col_id {
+                            if let Some(col) =
+                                self.workspace.collections.iter().find(|c| c.id == cid)
+                            {
+                                breadcrumb.push(BreadcrumbSegment {
+                                    id: col.id,
+                                    name: col.name.clone(),
+                                    is_collection: true,
+                                });
+                                if let Some(rid) = active_req_uuid {
+                                    if let Some(folders) = col.find_request_folder_path(rid) {
+                                        for (fid, fname) in folders {
+                                            breadcrumb.push(BreadcrumbSegment {
+                                                id: fid,
+                                                name: fname,
+                                                is_collection: false,
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         let mut bar_action = RequestBarAction::None;
                         let mut ws_action = WsPanelAction::None;
-                        let mut resp_toast: Option<String> = None;
+                        let mut resp_action = ResponsePanelAction::None;
 
                         if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab)
                         {
@@ -1248,6 +1883,9 @@ impl eframe::App for SmeagolApp {
                             let ws_connected =
                                 tab.ws_handle.as_ref().map(|w| w.connected).unwrap_or(false);
                             let is_ws = tab.request.method.is_websocket();
+                            let viewing_example = tab
+                                .viewing_example_id
+                                .zip(tab.viewing_example_name.as_deref());
 
                             if self.horizontal_split {
                                 let total_rect = ui.available_rect_before_wrap();
@@ -1281,6 +1919,7 @@ impl eframe::App for SmeagolApp {
                                         bar_action = show_request_panel(
                                             ui,
                                             &mut tab.request,
+                                            &breadcrumb,
                                             &mut tab.custom_method_input,
                                             &mut tab.req_sub_tab,
                                             &mut tab.dirty,
@@ -1323,7 +1962,7 @@ impl eframe::App for SmeagolApp {
                                                 palette,
                                             );
                                         } else {
-                                            resp_toast = show_response_panel(
+                                            resp_action = show_response_panel(
                                                 ui,
                                                 tab.response.as_ref(),
                                                 tab.resp_json_doc.as_ref(),
@@ -1333,6 +1972,8 @@ impl eframe::App for SmeagolApp {
                                                 &mut tab.resp_sub_tab,
                                                 &mut tab.resp_pretty,
                                                 &mut tab.resp_search,
+                                                &tab.request.examples,
+                                                viewing_example,
                                                 palette,
                                             );
                                         }
@@ -1349,6 +1990,7 @@ impl eframe::App for SmeagolApp {
                                         bar_action = show_request_panel(
                                             ui,
                                             &mut tab.request,
+                                            &breadcrumb,
                                             &mut tab.custom_method_input,
                                             &mut tab.req_sub_tab,
                                             &mut tab.dirty,
@@ -1378,7 +2020,7 @@ impl eframe::App for SmeagolApp {
                                         palette,
                                     );
                                 } else {
-                                    resp_toast = show_response_panel(
+                                    resp_action = show_response_panel(
                                         ui,
                                         tab.response.as_ref(),
                                         tab.resp_json_doc.as_ref(),
@@ -1388,6 +2030,8 @@ impl eframe::App for SmeagolApp {
                                         &mut tab.resp_sub_tab,
                                         &mut tab.resp_pretty,
                                         &mut tab.resp_search,
+                                        &tab.request.examples,
+                                        viewing_example,
                                         palette,
                                     );
                                 }
@@ -1408,25 +2052,59 @@ impl eframe::App for SmeagolApp {
                             }
                         }
 
-                        if let Some(t) = resp_toast {
-                            self.set_toast(t);
+                        match resp_action {
+                            ResponsePanelAction::Toast(t) => self.set_toast(t),
+                            ResponsePanelAction::SelectExample(ex_id) => {
+                                if let Some(WorkspaceTab::Request(tab)) =
+                                    self.tabs.get_mut(self.active_tab)
+                                {
+                                    if let Some(ex) =
+                                        tab.request.examples.iter().find(|e| e.id == ex_id).cloned()
+                                    {
+                                        tab.load_example_preview(&ex);
+                                    }
+                                }
+                                self.right_panel.expanded_examples.insert(ex_id);
+                            }
+                            ResponsePanelAction::CloseExamplePreview => {
+                                if let Some(WorkspaceTab::Request(tab)) =
+                                    self.tabs.get_mut(self.active_tab)
+                                {
+                                    tab.clear_example_preview();
+                                }
+                            }
+                            ResponsePanelAction::SaveAsExample => {
+                                self.save_live_response_as_example(&ctx);
+                            }
+                            ResponsePanelAction::None => {}
                         }
 
                         match bar_action {
                             RequestBarAction::Send => self.send_active_request(&ctx),
                             RequestBarAction::Cancel => self.cancel_active_request(),
                             RequestBarAction::Save => self.save_active_tab(),
-                            RequestBarAction::ShowCurl => {
-                                if let Some(WorkspaceTab::Request(tab)) =
-                                    self.tabs.get(self.active_tab)
-                                {
-                                    self.curl_modal.command = export_curl(
-                                        &tab.request,
-                                        &vars,
-                                        &inherited_auth,
-                                        &inherited_headers,
-                                    );
-                                    self.curl_modal.open = true;
+                            RequestBarAction::ShowCode => {
+                                self.right_panel.toggle(RightDrawerTab::Code);
+                            }
+                            RequestBarAction::ShowDocs => {
+                                self.right_panel.toggle(RightDrawerTab::Docs);
+                            }
+                            RequestBarAction::ClickCollection(col_id) => {
+                                self.sidebar_state.active_tab = SidebarTab::Collections;
+                                self.sidebar_state.highlighted_folder_id = None;
+                                expand_collection_path(&ctx, col_id, &[]);
+                                self.open_or_focus_collection(col_id);
+                            }
+                            RequestBarAction::ClickFolder {
+                                collection_id,
+                                folder_chain,
+                            } => {
+                                self.sidebar_state.active_tab = SidebarTab::Collections;
+                                self.sidebar_state.search.clear();
+                                expand_collection_path(&ctx, collection_id, &folder_chain);
+                                if let Some(&target_folder) = folder_chain.last() {
+                                    self.sidebar_state.highlighted_folder_id = Some(target_folder);
+                                    self.sidebar_state.scroll_to_folder = Some(target_folder);
                                 }
                             }
                             RequestBarAction::OpenLoadTest => {
@@ -1452,7 +2130,7 @@ impl eframe::App for SmeagolApp {
                             RequestBarAction::None => {}
                         }
                     }
-                    Some(Err(col_id)) => {
+                    Some(ActiveTabKind::Collection(col_id)) => {
                         let mut col_changed = false;
                         let mut col_action = CollectionPanelAction::None;
 
@@ -1471,7 +2149,10 @@ impl eframe::App for SmeagolApp {
                                 col_action = act;
                             } else {
                                 ui.label(
-                                    RichText::new("Esta coleção não existe mais.")
+                                    RichText::new(tr(
+                                        "This collection no longer exists.",
+                                        "Esta coleção não existe mais.",
+                                    ))
                                         .color(palette.text_muted),
                                 );
                             }
@@ -1495,10 +2176,8 @@ impl eframe::App for SmeagolApp {
                                 self.open_or_focus_request(Some(col_id), req);
                             }
                             CollectionPanelAction::Export => {
-                                self.export_modal.collection_id = Some(col_id);
-                                self.export_modal.format = ExportFormat::OpenApiYaml;
-                                self.export_modal.status_msg = None;
-                                self.export_modal.open = true;
+                                self.export_modal
+                                    .open_for(Some(col_id), &self.workspace.collections);
                             }
                             CollectionPanelAction::ApplyInheritAuthToAll => {
                                 if let Some(col) = self
@@ -1517,9 +2196,10 @@ impl eframe::App for SmeagolApp {
                                         }
                                     }
                                 }
-                                self.set_toast(
+                                self.set_toast(tr(
+                                    "Inherited auth applied to all requests in this collection!",
                                     "Autenticação herdada aplicada em todas as requisições da coleção!",
-                                );
+                                ));
                             }
                             CollectionPanelAction::None => {}
                         }
@@ -1535,6 +2215,171 @@ impl eframe::App for SmeagolApp {
                             if !has_dups {
                                 self.persist();
                             }
+                        }
+                    }
+                    Some(ActiveTabKind::Example {
+                        collection_id,
+                        request_id,
+                    }) => {
+                        let mut breadcrumb: Vec<BreadcrumbSegment> = Vec::new();
+                        let mut live_req_name: Option<String> = None;
+                        if let Some(cid) = collection_id {
+                            if let Some(col) =
+                                self.workspace.collections.iter().find(|c| c.id == cid)
+                            {
+                                breadcrumb.push(BreadcrumbSegment {
+                                    id: col.id,
+                                    name: col.name.clone(),
+                                    is_collection: true,
+                                });
+                                if let Some(folders) = col.find_request_folder_path(request_id) {
+                                    for (fid, fname) in folders {
+                                        breadcrumb.push(BreadcrumbSegment {
+                                            id: fid,
+                                            name: fname,
+                                            is_collection: false,
+                                        });
+                                    }
+                                }
+                                if let Some(r) = col.find_request(request_id) {
+                                    live_req_name = Some(r.name.clone());
+                                }
+                            }
+                        }
+
+                        let mut ex_action = ExamplePanelAction::None;
+                        let mut try_payload: Option<SavedExample> = None;
+                        let mut del_ex_id: Option<Uuid> = None;
+
+                        if let Some(WorkspaceTab::Example(etab)) =
+                            self.tabs.get_mut(self.active_tab)
+                        {
+                            if let Some(rn) = live_req_name {
+                                etab.request_name = rn;
+                            }
+                            ex_action = show_example_panel(
+                                ui,
+                                &mut etab.example,
+                                etab.request_id,
+                                &etab.request_name,
+                                etab.collection_id,
+                                &breadcrumb,
+                                &mut etab.view,
+                                &mut etab.dirty,
+                                self.horizontal_split,
+                                &mut self.split_fraction,
+                                palette,
+                            );
+                            if matches!(ex_action, ExamplePanelAction::TryInRequest) {
+                                try_payload = Some(etab.example.clone());
+                            }
+                            if matches!(ex_action, ExamplePanelAction::Delete) {
+                                del_ex_id = Some(etab.example.id);
+                            }
+                        }
+
+                        match ex_action {
+                            ExamplePanelAction::Save => {
+                                self.save_example_tab(self.active_tab);
+                            }
+                            ExamplePanelAction::Delete => {
+                                if let Some(ex_id) = del_ex_id {
+                                    self.delete_example_everywhere(
+                                        collection_id,
+                                        request_id,
+                                        ex_id,
+                                    );
+                                }
+                            }
+                            ExamplePanelAction::TryInRequest => {
+                                if let Some(ex) = try_payload {
+                                    let existing_req = collection_id
+                                        .and_then(|cid| {
+                                            self.workspace
+                                                .collections
+                                                .iter()
+                                                .find(|c| c.id == cid)
+                                        })
+                                        .and_then(|c| c.find_request(request_id))
+                                        .cloned();
+                                    if let Some(req) = existing_req {
+                                        self.open_or_focus_request(collection_id, req);
+                                    } else if let Some(idx) = self.tabs.iter().position(|t| {
+                                        matches!(t, WorkspaceTab::Request(r) if r.request.id == request_id)
+                                    }) {
+                                        self.active_tab = idx;
+                                    }
+                                    if let Some(WorkspaceTab::Request(rtab)) =
+                                        self.tabs.get_mut(self.active_tab)
+                                    {
+                                        rtab.request.method = ex.request_method;
+                                        if !ex.request_url.trim().is_empty() {
+                                            rtab.request.url = ex.request_url;
+                                        }
+                                        if !ex.request_query_params.is_empty() {
+                                            rtab.request.query_params = ex.request_query_params;
+                                        }
+                                        if !ex.request_headers.is_empty() {
+                                            rtab.request.headers = ex.request_headers;
+                                        }
+                                        if !ex.request_body.trim().is_empty() {
+                                            rtab.request.body.mode = BodyMode::Raw;
+                                            rtab.request.body.raw_type =
+                                                if crate::syntax::try_pretty_json(&ex.request_body)
+                                                    .is_some()
+                                                {
+                                                    RawContentType::Json
+                                                } else {
+                                                    RawContentType::Text
+                                                };
+                                            rtab.request.body.raw_content = ex.request_body;
+                                        }
+                                        rtab.dirty = true;
+                                    }
+                                    self.set_toast(tr(
+                                        "Example loaded into request! Click Send to test.",
+                                        "Exemplo carregado na requisição! Clique em Enviar para testar.",
+                                    ));
+                                }
+                            }
+                            ExamplePanelAction::ClickCollection(col_id) => {
+                                self.sidebar_state.active_tab = SidebarTab::Collections;
+                                self.sidebar_state.highlighted_folder_id = None;
+                                expand_collection_path(&ctx, col_id, &[]);
+                                self.open_or_focus_collection(col_id);
+                            }
+                            ExamplePanelAction::ClickFolder {
+                                collection_id: cid,
+                                folder_chain,
+                            } => {
+                                self.sidebar_state.active_tab = SidebarTab::Collections;
+                                self.sidebar_state.search.clear();
+                                expand_collection_path(&ctx, cid, &folder_chain);
+                                if let Some(&target_folder) = folder_chain.last() {
+                                    self.sidebar_state.highlighted_folder_id = Some(target_folder);
+                                    self.sidebar_state.scroll_to_folder = Some(target_folder);
+                                }
+                            }
+                            ExamplePanelAction::ClickRequest {
+                                collection_id: cid,
+                                request_id: rid,
+                            } => {
+                                let existing_req = cid
+                                    .and_then(|c| {
+                                        self.workspace.collections.iter().find(|col| col.id == c)
+                                    })
+                                    .and_then(|col| col.find_request(rid))
+                                    .cloned();
+                                if let Some(req) = existing_req {
+                                    self.open_or_focus_request(cid, req);
+                                } else if let Some(idx) = self.tabs.iter().position(|t| {
+                                    matches!(t, WorkspaceTab::Request(r) if r.request.id == rid)
+                                }) {
+                                    self.active_tab = idx;
+                                }
+                            }
+                            ExamplePanelAction::Toast(msg) => self.set_toast(msg),
+                            ExamplePanelAction::None => {}
                         }
                     }
                     None => {}
@@ -1554,7 +2399,10 @@ impl eframe::App for SmeagolApp {
                     .push(WorkspaceTab::Request(RequestTab::from_request(None, req)));
                 self.active_tab = self.tabs.len() - 1;
                 self.persist();
-                self.set_toast("Comando cURL importado para nova aba!");
+                self.set_toast(tr(
+                    "cURL command imported into a new tab!",
+                    "Comando cURL importado para nova aba!",
+                ));
             }
             ImportModalResult::None => {}
         }
@@ -1579,8 +2427,29 @@ impl eframe::App for SmeagolApp {
             self.persist();
         }
 
-        if let Some(toast) = show_curl_modal(&ctx, &mut self.curl_modal, palette) {
-            self.set_toast(toast);
+        let settings_res = show_settings_modal(
+            &ctx,
+            &mut self.settings_open,
+            &mut self.workspace.language,
+            &mut self.workspace.dark_mode,
+            &mut self.horizontal_split,
+            palette,
+        );
+        if settings_res.language_changed {
+            set_active_language(self.workspace.language.resolve());
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(
+                tr(
+                    "Smeagol — Local API Client (Offline)",
+                    "Smeagol — Cliente de APIs Local (Offline)",
+                )
+                .to_string(),
+            ));
+        }
+        if settings_res.theme_changed {
+            apply_theme(&ctx, self.workspace.dark_mode);
+        }
+        if settings_res.changed {
+            self.persist();
         }
 
         show_about_modal(&ctx, &mut self.about_open, palette);
@@ -1627,12 +2496,17 @@ impl eframe::App for SmeagolApp {
                         }
                     });
                 } else {
-                    self.load_test_modal.error =
-                        Some("Abra uma aba de requisição HTTP para rodar o teste de carga.".to_string());
+                    self.load_test_modal.error = Some(
+                        tr(
+                            "Open an HTTP request tab to run a load test.",
+                            "Abra uma aba de requisição HTTP para rodar o teste de carga.",
+                        )
+                        .to_string(),
+                    );
                 }
             }
             LoadTestModalAction::Cancel => {
-                self.set_toast("Cancelando teste de carga...");
+                self.set_toast(tr("Cancelling load test...", "Cancelando teste de carga..."));
             }
             LoadTestModalAction::None => {}
         }
@@ -1653,7 +2527,10 @@ impl eframe::App for SmeagolApp {
                     }
                 }
                 self.persist();
-                self.set_toast("Requisição salva na coleção!");
+                self.set_toast(tr(
+                    "Request saved to collection!",
+                    "Requisição salva na coleção!",
+                ));
             }
             SaveTargetAction::CreateAndSave(name) => {
                 let mut col = Collection::new(name);
@@ -1665,7 +2542,10 @@ impl eframe::App for SmeagolApp {
                 }
                 self.workspace.collections.push(col);
                 self.persist();
-                self.set_toast("Nova coleção criada e requisição salva!");
+                self.set_toast(tr(
+                    "New collection created and request saved!",
+                    "Nova coleção criada e requisição salva!",
+                ));
             }
             SaveTargetAction::None => {}
         }

@@ -1,3 +1,4 @@
+use crate::i18n::{LanguagePreference, tr};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -170,7 +171,7 @@ impl RawContentType {
             RawContentType::Xml => "XML",
             RawContentType::Html => "HTML",
             RawContentType::JavaScript => "JavaScript",
-            RawContentType::Text => "Texto",
+            RawContentType::Text => tr("Text", "Texto"),
         }
     }
 
@@ -208,11 +209,11 @@ pub enum BodyMode {
 impl BodyMode {
     pub fn label(&self) -> &'static str {
         match self {
-            BodyMode::None => "Nenhum",
+            BodyMode::None => tr("None", "Nenhum"),
             BodyMode::Raw => "Raw",
             BodyMode::UrlEncoded => "x-www-form-urlencoded",
             BodyMode::Multipart => "form-data",
-            BodyMode::Binary => "Binário",
+            BodyMode::Binary => tr("Binary", "Binário"),
             BodyMode::GraphQl => "GraphQL",
         }
     }
@@ -293,8 +294,8 @@ impl Default for AuthConfig {
 impl AuthConfig {
     pub fn label(&self) -> &'static str {
         match self {
-            AuthConfig::None => "Sem Autenticação",
-            AuthConfig::Inherit => "Herdar da Coleção",
+            AuthConfig::None => tr("No Auth", "Sem Autenticação"),
+            AuthConfig::Inherit => tr("Inherit from Collection", "Herdar da Coleção"),
             AuthConfig::Bearer { .. } => "Bearer Token",
             AuthConfig::Basic { .. } => "Basic Auth",
             AuthConfig::ApiKey { .. } => "API Key",
@@ -348,13 +349,13 @@ impl AssertionKind {
     pub fn label(&self) -> &'static str {
         match self {
             AssertionKind::StatusEquals => "Status ==",
-            AssertionKind::StatusIn2xx => "Status é 2xx",
-            AssertionKind::ResponseTimeLessThanMs => "Tempo < (ms)",
-            AssertionKind::HeaderExists => "Header existe",
+            AssertionKind::StatusIn2xx => tr("Status is 2xx", "Status é 2xx"),
+            AssertionKind::ResponseTimeLessThanMs => tr("Time < (ms)", "Tempo < (ms)"),
+            AssertionKind::HeaderExists => tr("Header exists", "Header existe"),
             AssertionKind::HeaderEquals => "Header ==",
-            AssertionKind::BodyContains => "Body contém",
+            AssertionKind::BodyContains => tr("Body contains", "Body contém"),
             AssertionKind::JsonPathEquals => "JSON path ==",
-            AssertionKind::JsonPathExists => "JSON path existe",
+            AssertionKind::JsonPathExists => tr("JSON path exists", "JSON path existe"),
         }
     }
 
@@ -401,6 +402,112 @@ pub struct AssertionResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedExample {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub status_code: Option<u16>,
+    #[serde(default)]
+    pub status_text: String,
+    #[serde(default)]
+    pub request_method: HttpMethod,
+    #[serde(default)]
+    pub request_url: String,
+    #[serde(default)]
+    pub request_query_params: Vec<KeyValue>,
+    #[serde(default)]
+    pub request_headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub request_body: String,
+    #[serde(default)]
+    pub response_headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub response_body: String,
+    #[serde(default)]
+    pub preview_language: String,
+}
+
+impl SavedExample {
+    pub fn blank_for(req: &ApiRequest) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: "resultado".to_string(),
+            status_code: Some(200),
+            status_text: "OK".to_string(),
+            request_method: req.method.clone(),
+            request_url: req.url.clone(),
+            request_query_params: req.query_params.clone(),
+            request_headers: req.headers.clone(),
+            request_body: req.body.raw_content.clone(),
+            response_headers: vec![KeyValue::new("Content-Type", "application/json")],
+            response_body: "{\n  \"status\": true\n}".to_string(),
+            preview_language: "json".to_string(),
+        }
+    }
+
+    pub fn from_live_response(req: &ApiRequest, resp: &ApiResponse) -> Self {
+        let preview_language = resp
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| {
+                let lv = v.to_ascii_lowercase();
+                if lv.contains("json") {
+                    "json"
+                } else if lv.contains("xml") {
+                    "xml"
+                } else if lv.contains("html") {
+                    "html"
+                } else {
+                    "text"
+                }
+                .to_string()
+            })
+            .unwrap_or_else(|| "json".to_string());
+
+        let name = if resp.status_text.is_empty() {
+            format!("Resposta {}", resp.status)
+        } else {
+            format!("{} {}", resp.status, resp.status_text)
+        };
+
+        let request_body = match req.body.mode {
+            BodyMode::Raw => req.body.raw_content.clone(),
+            BodyMode::GraphQl => req.body.graphql_query.clone(),
+            BodyMode::UrlEncoded => req
+                .body
+                .url_encoded
+                .iter()
+                .filter(|kv| kv.enabled && !kv.key.is_empty())
+                .map(|kv| format!("{}={}", kv.key, kv.value))
+                .collect::<Vec<_>>()
+                .join("&"),
+            _ => String::new(),
+        };
+
+        Self {
+            id: Uuid::new_v4(),
+            name,
+            status_code: Some(resp.status),
+            status_text: resp.status_text.clone(),
+            request_method: req.method.clone(),
+            request_url: req.url.clone(),
+            request_query_params: req.query_params.clone(),
+            request_headers: req.headers.clone(),
+            request_body,
+            response_headers: resp
+                .headers
+                .iter()
+                .map(|(k, v)| KeyValue::new(k.clone(), v.clone()))
+                .collect(),
+            response_body: resp.body_text.clone(),
+            preview_language,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiRequest {
     pub id: Uuid,
     pub name: String,
@@ -422,6 +529,8 @@ pub struct ApiRequest {
     pub settings: RequestSettings,
     #[serde(default)]
     pub assertions: Vec<Assertion>,
+    #[serde(default)]
+    pub examples: Vec<SavedExample>,
 }
 
 impl ApiRequest {
@@ -436,17 +545,18 @@ impl ApiRequest {
             path_params: Vec::new(),
             headers: vec![
                 KeyValue::new("Accept", "*/*"),
-                KeyValue::new("User-Agent", "Smeagol/0.1.0"),
+                KeyValue::new("User-Agent", concat!("Smeagol/", env!("CARGO_PKG_VERSION"))),
             ],
             auth: AuthConfig::None,
             body: RequestBody::default(),
             settings: RequestSettings::default(),
             assertions: Vec::new(),
+            examples: Vec::new(),
         }
     }
 
     pub fn blank() -> Self {
-        Self::new("Nova Requisição", HttpMethod::Get, "")
+        Self::new(tr("New Request", "Nova Requisição"), HttpMethod::Get, "")
     }
 }
 
@@ -596,6 +706,35 @@ impl Collection {
         for folder in &self.folders {
             if let Some(r) = search_folder(folder, request_id) {
                 return Some(r);
+            }
+        }
+        None
+    }
+
+    /// Returns the chain of ancestor folders `(folder_id, folder_name)` from outermost to innermost
+    /// containing `request_id`, or `None` if `request_id` is not in this collection.
+    /// Returns `Some(vec![])` if the request lives directly at the root of the collection.
+    pub fn find_request_folder_path(&self, request_id: Uuid) -> Option<Vec<(Uuid, String)>> {
+        if self.requests.iter().any(|r| r.id == request_id) {
+            return Some(Vec::new());
+        }
+        fn search_folder(folder: &Folder, id: Uuid, path: &mut Vec<(Uuid, String)>) -> bool {
+            path.push((folder.id, folder.name.clone()));
+            if folder.requests.iter().any(|r| r.id == id) {
+                return true;
+            }
+            for sub in &folder.folders {
+                if search_folder(sub, id, path) {
+                    return true;
+                }
+            }
+            path.pop();
+            false
+        }
+        let mut path = Vec::new();
+        for folder in &self.folders {
+            if search_folder(folder, request_id, &mut path) {
+                return Some(path);
             }
         }
         None
@@ -808,6 +947,11 @@ pub enum SavedTab {
     Collection {
         collection_id: Uuid,
     },
+    Example {
+        collection_id: Option<Uuid>,
+        request_id: Uuid,
+        example_id: Uuid,
+    },
 }
 
 fn default_split_fraction() -> f32 {
@@ -824,6 +968,8 @@ pub struct WorkspaceData {
     pub history: Vec<HistoryEntry>,
     #[serde(default = "default_true")]
     pub dark_mode: bool,
+    #[serde(default)]
+    pub language: LanguagePreference,
     #[serde(default)]
     pub open_tabs: Vec<SavedTab>,
     #[serde(default)]
@@ -924,10 +1070,76 @@ impl Default for WorkspaceData {
             cookies: Vec::new(),
             history: Vec::new(),
             dark_mode: true,
+            language: LanguagePreference::Auto,
             open_tabs: Vec::new(),
             active_tab: 0,
             horizontal_split: false,
             split_fraction: default_split_fraction(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_request_folder_path_resolves_root_and_nested_branches() {
+        let mut col = Collection::new("Minha API");
+        let root_req = ApiRequest::new("Health", HttpMethod::Get, "https://api.local/health");
+        let root_id = root_req.id;
+        col.requests.push(root_req);
+
+        let mut f1 = Folder::new("Galho 1");
+        let f1_id = f1.id;
+        let mut f2 = Folder::new("Galho 2");
+        let f2_id = f2.id;
+        let nested_req = ApiRequest::new("Listar", HttpMethod::Get, "https://api.local/items");
+        let nested_id = nested_req.id;
+        f2.requests.push(nested_req);
+        f1.folders.push(f2);
+        col.folders.push(f1);
+
+        assert_eq!(col.find_request_folder_path(root_id), Some(vec![]));
+        assert_eq!(
+            col.find_request_folder_path(nested_id),
+            Some(vec![
+                (f1_id, "Galho 1".to_string()),
+                (f2_id, "Galho 2".to_string()),
+            ])
+        );
+        assert_eq!(col.find_request_folder_path(Uuid::new_v4()), None);
+    }
+
+    #[test]
+    fn saved_example_from_live_response_captures_request_and_response() {
+        let mut req = ApiRequest::new("Consulta CNH", HttpMethod::Post, "{{api_url}}/cnh");
+        req.query_params.push(KeyValue::new("v", "4"));
+        req.body.mode = BodyMode::Raw;
+        req.body.raw_content = r#"{"cpf":"123"}"#.to_string();
+
+        let resp = ApiResponse {
+            status: 200,
+            status_text: "OK".to_string(),
+            duration_ms: 120,
+            size_bytes: 17,
+            headers: vec![("Content-Type".to_string(), "application/json".to_string())],
+            cookies: Vec::new(),
+            body_bytes: br#"{"status": true}"#.to_vec(),
+            body_text: r#"{"status": true}"#.to_string(),
+            content_type: "application/json".to_string(),
+            final_url: "https://api.local/cnh?v=4".to_string(),
+            http_version: "HTTP/1.1".to_string(),
+            assertion_results: Vec::new(),
+            timestamp: Utc::now(),
+        };
+
+        let ex = SavedExample::from_live_response(&req, &resp);
+        assert_eq!(ex.status_code, Some(200));
+        assert_eq!(ex.status_text, "OK");
+        assert_eq!(ex.preview_language, "json");
+        assert_eq!(ex.request_query_params.len(), 1);
+        assert_eq!(ex.request_body, r#"{"cpf":"123"}"#);
+        assert_eq!(ex.response_body, r#"{"status": true}"#);
     }
 }

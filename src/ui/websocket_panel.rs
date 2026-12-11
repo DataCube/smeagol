@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::models::{WsDirection, WsMessage};
 use crate::ui::theme::{ACCENT_ORANGE, DANGER_RED, INFO_BLUE, Palette, SUCCESS_GREEN};
 use crate::ui::widgets::{badge_pill, code_frame, empty_state, surface_card};
@@ -21,18 +22,38 @@ pub fn show_websocket_panel(
 
     ui.horizontal(|ui| {
         if connected {
-            badge_pill(ui, "CONECTADO", SUCCESS_GREEN, palette.dark, 82.0);
+            badge_pill(
+                ui,
+                tr("CONNECTED", "CONECTADO"),
+                SUCCESS_GREEN,
+                palette.dark,
+                82.0,
+            );
         } else {
-            badge_pill(ui, "DESCONECTADO", palette.text_muted, palette.dark, 96.0);
+            badge_pill(
+                ui,
+                tr("DISCONNECTED", "DESCONECTADO"),
+                palette.text_muted,
+                palette.dark,
+                96.0,
+            );
         }
         ui.label(
-            RichText::new(format!("{} mensagens", messages.len()))
-                .size(11.5)
-                .color(palette.text_muted),
+            RichText::new(format!(
+                "{} {}",
+                messages.len(),
+                if messages.len() == 1 {
+                    tr("message", "mensagem")
+                } else {
+                    tr("messages", "mensagens")
+                }
+            ))
+            .size(11.5)
+            .color(palette.text_muted),
         );
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Limpar Log").clicked() {
+            if ui.small_button(tr("Clear Log", "Limpar Log")).clicked() {
                 action = WsPanelAction::ClearLog;
             }
         });
@@ -47,7 +68,10 @@ pub fn show_websocket_panel(
             ui.set_width(width);
             ui.add(
                 egui::TextEdit::multiline(outgoing)
-                    .hint_text("Digite uma mensagem texto ou JSON para enviar pelo WebSocket...")
+                    .hint_text(tr(
+                        "Type a text or JSON message to send over WebSocket...",
+                        "Digite uma mensagem texto ou JSON para enviar pelo WebSocket...",
+                    ))
                     .desired_width(f32::INFINITY)
                     .desired_rows(3)
                     .frame(egui::Frame::NONE)
@@ -55,7 +79,7 @@ pub fn show_websocket_panel(
             );
         });
         let send_btn = egui::Button::new(
-            RichText::new("Enviar WS")
+            RichText::new(tr("Send WS", "Enviar WS"))
                 .color(Color32::WHITE)
                 .strong(),
         )
@@ -77,8 +101,11 @@ pub fn show_websocket_panel(
         empty_state(
             ui,
             palette,
-            "WebSocket em espera",
-            "Conecte-se a um servidor ws:// ou wss:// para trocar mensagens em tempo real.",
+            tr("WebSocket idle", "WebSocket em espera"),
+            tr(
+                "Connect to a ws:// or wss:// server to exchange messages in real time.",
+                "Conecte-se a um servidor ws:// ou wss:// para trocar mensagens em tempo real.",
+            ),
         );
         return action;
     }
@@ -90,10 +117,10 @@ pub fn show_websocket_panel(
         .show(ui, |ui| {
             for msg in messages {
                 let (tag, col) = match msg.direction {
-                    WsDirection::Sent => ("↑ ENVIADA", INFO_BLUE),
-                    WsDirection::Received => ("↓ RECEBIDA", SUCCESS_GREEN),
-                    WsDirection::System => ("SISTEMA", palette.text_muted),
-                    WsDirection::Error => ("ERRO", DANGER_RED),
+                    WsDirection::Sent => (tr("↑ SENT", "↑ ENVIADA"), INFO_BLUE),
+                    WsDirection::Received => (tr("↓ RECEIVED", "↓ RECEBIDA"), SUCCESS_GREEN),
+                    WsDirection::System => (tr("SYSTEM", "SISTEMA"), palette.text_muted),
+                    WsDirection::Error => (tr("ERROR", "ERRO"), DANGER_RED),
                 };
                 surface_card(palette)
                     .inner_margin(Margin::same(8))

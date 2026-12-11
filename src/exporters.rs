@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::models::{
     ApiKeyLocation, ApiRequest, AuthConfig, BodyMode, Collection, Folder, FormFieldKind,
     HttpMethod, KeyValue, RawContentType,
@@ -12,7 +13,7 @@ use std::path::Path;
 pub enum ExportFormat {
     OpenApiYaml,
     OpenApiJson,
-    PostmanV2Json,
+    CollectionV2Json,
     SmeagolYaml,
     SmeagolJson,
 }
@@ -22,16 +23,16 @@ impl ExportFormat {
         match self {
             ExportFormat::OpenApiYaml => "OpenAPI 3.0 (YAML)",
             ExportFormat::OpenApiJson => "OpenAPI 3.0 (JSON)",
-            ExportFormat::PostmanV2Json => "Postman Collection v2.1 (JSON)",
-            ExportFormat::SmeagolYaml => "Smeagol Nativo (YAML)",
-            ExportFormat::SmeagolJson => "Smeagol Nativo (JSON)",
+            ExportFormat::CollectionV2Json => "Collection v2.1 (JSON)",
+            ExportFormat::SmeagolYaml => tr("Smeagol Native (YAML)", "Smeagol Nativo (YAML)"),
+            ExportFormat::SmeagolJson => tr("Smeagol Native (JSON)", "Smeagol Nativo (JSON)"),
         }
     }
 
     pub fn extension(&self) -> &'static str {
         match self {
             ExportFormat::OpenApiYaml | ExportFormat::SmeagolYaml => "yaml",
-            ExportFormat::OpenApiJson | ExportFormat::PostmanV2Json | ExportFormat::SmeagolJson => {
+            ExportFormat::OpenApiJson | ExportFormat::CollectionV2Json | ExportFormat::SmeagolJson => {
                 "json"
             }
         }
@@ -41,7 +42,7 @@ impl ExportFormat {
         [
             ExportFormat::OpenApiYaml,
             ExportFormat::OpenApiJson,
-            ExportFormat::PostmanV2Json,
+            ExportFormat::CollectionV2Json,
             ExportFormat::SmeagolYaml,
             ExportFormat::SmeagolJson,
         ]
@@ -55,16 +56,16 @@ pub fn export_collection_to_string(
     match format {
         ExportFormat::OpenApiJson => export_openapi_json(collection),
         ExportFormat::OpenApiYaml => export_openapi_yaml(collection),
-        ExportFormat::PostmanV2Json => export_postman_v2_json(collection),
+        ExportFormat::CollectionV2Json => export_collection_v2_json(collection),
         ExportFormat::SmeagolYaml => {
             let sanitized = collection_for_export(collection);
             serde_yaml_ng::to_string(&sanitized)
-                .map_err(|e| format!("Falha ao serializar coleção em YAML: {e}"))
+                .map_err(|e| format!("Failed to serialize collection as YAML: {e}"))
         }
         ExportFormat::SmeagolJson => {
             let sanitized = collection_for_export(collection);
             serde_json::to_string_pretty(&sanitized)
-                .map_err(|e| format!("Falha ao serializar coleção em JSON: {e}"))
+                .map_err(|e| format!("Failed to serialize collection as JSON: {e}"))
         }
     }
 }
@@ -76,11 +77,11 @@ pub fn export_collection_to_file(
 ) -> Result<(), String> {
     let content = export_collection_to_string(collection, format)?;
     fs::write(path, content)
-        .map_err(|e| format!("Falha ao gravar arquivo '{}': {e}", path.display()))
+        .map_err(|e| format!("Failed to write file '{}': {e}", path.display()))
 }
 
 /// Returns a copy of `collection` stripped of local-only `current_value` fields
-/// so exported files only ever contain the shareable Initial `value` (like Postman).
+/// so exported files only ever contain the shareable Initial `value`.
 fn collection_for_export(collection: &Collection) -> Collection {
     let mut cloned = collection.clone();
     for v in &mut cloned.variables {
@@ -551,16 +552,16 @@ fn infer_json_schema(val: &Value) -> Value {
 }
 
 // ============================================================================
-// Postman Collection v2.1 Exporter
+// Collection v2.1 (JSON) Exporter
 // ============================================================================
 
-pub fn export_postman_v2_json(collection: &Collection) -> Result<String, String> {
+pub fn export_collection_v2_json(collection: &Collection) -> Result<String, String> {
     let mut items = Vec::new();
     for folder in &collection.folders {
-        items.push(folder_to_postman(folder));
+        items.push(folder_to_collection_v2(folder));
     }
     for req in &collection.requests {
-        items.push(request_to_postman(req));
+        items.push(request_to_collection_v2(req));
     }
 
     let vars: Vec<Value> = collection
@@ -577,38 +578,42 @@ pub fn export_postman_v2_json(collection: &Collection) -> Result<String, String>
 
     let mut root = json!({
         "info": {
-            "_postman_id": collection.id.to_string(),
+            "id": collection.id.to_string(),
             "name": collection.name,
             "description": collection.description,
-            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+            "schema": "collection/v2.1.0"
         },
         "item": items,
         "variable": vars
     });
 
-    if let Some(auth_val) = auth_to_postman(&collection.auth) {
+    if let Some(auth_val) = auth_to_collection_v2(&collection.auth) {
         root["auth"] = auth_val;
     }
 
     serde_json::to_string_pretty(&root)
-        .map_err(|e| format!("Erro ao gerar Postman Collection v2.1: {e}"))
+        .map_err(|e| format!("Failed to generate Collection v2.1 JSON: {e}"))
 }
 
-fn folder_to_postman(folder: &Folder) -> Value {
+fn folder_to_collection_v2(folder: &Folder) -> Value {
     let mut items = Vec::new();
     for sub in &folder.folders {
-        items.push(folder_to_postman(sub));
+        items.push(folder_to_collection_v2(sub));
     }
     for req in &folder.requests {
-        items.push(request_to_postman(req));
+        items.push(request_to_collection_v2(req));
     }
-    json!({
+    let mut obj = json!({
         "name": folder.name,
         "item": items
-    })
+    });
+    if !folder.description.trim().is_empty() {
+        obj["description"] = Value::String(folder.description.clone());
+    }
+    obj
 }
 
-fn request_to_postman(req: &ApiRequest) -> Value {
+fn request_to_collection_v2(req: &ApiRequest) -> Value {
     let headers: Vec<Value> = req
         .headers
         .iter()
@@ -658,21 +663,97 @@ fn request_to_postman(req: &ApiRequest) -> Value {
         "description": req.description
     });
 
-    if let Some(auth_val) = auth_to_postman(&req.auth) {
+    if let Some(auth_val) = auth_to_collection_v2(&req.auth) {
         req_obj["auth"] = auth_val;
     }
 
-    if let Some(body_val) = body_to_postman(req) {
+    if let Some(body_val) = body_to_collection_v2(req) {
         req_obj["body"] = body_val;
     }
 
-    json!({
+    let responses: Vec<Value> = req
+        .examples
+        .iter()
+        .map(|ex| {
+            let ex_req_headers: Vec<Value> = ex
+                .request_headers
+                .iter()
+                .map(|h| {
+                    json!({
+                        "key": h.key,
+                        "value": h.value,
+                        "description": h.description,
+                        "disabled": !h.enabled
+                    })
+                })
+                .collect();
+            let ex_resp_headers: Vec<Value> = ex
+                .response_headers
+                .iter()
+                .map(|h| {
+                    json!({
+                        "key": h.key,
+                        "value": h.value,
+                        "description": h.description
+                    })
+                })
+                .collect();
+
+            let ex_req_query: Vec<Value> = ex
+                .request_query_params
+                .iter()
+                .map(|q| {
+                    json!({
+                        "key": q.key,
+                        "value": q.value,
+                        "description": q.description,
+                        "disabled": !q.enabled
+                    })
+                })
+                .collect();
+            let mut orig_req = json!({
+                "method": ex.request_method.as_str(),
+                "header": ex_req_headers,
+                "url": {
+                    "raw": ex.request_url,
+                    "query": ex_req_query
+                }
+            });
+            if !ex.request_body.is_empty() {
+                orig_req["body"] = json!({
+                    "mode": "raw",
+                    "raw": ex.request_body
+                });
+            }
+
+            let mut resp_obj = json!({
+                "name": ex.name,
+                "originalRequest": orig_req,
+                "status": ex.status_text,
+                "header": ex_resp_headers,
+                "body": ex.response_body
+            });
+            if let Some(code) = ex.status_code {
+                resp_obj["code"] = json!(code);
+            }
+            if !ex.preview_language.is_empty() {
+                resp_obj["previewLanguage"] = json!(ex.preview_language);
+            }
+            resp_obj
+        })
+        .collect();
+
+    let mut item_obj = json!({
         "name": req.name,
         "request": req_obj
-    })
+    });
+    if !responses.is_empty() {
+        item_obj["response"] = Value::Array(responses);
+    }
+    item_obj
 }
 
-fn auth_to_postman(auth: &AuthConfig) -> Option<Value> {
+fn auth_to_collection_v2(auth: &AuthConfig) -> Option<Value> {
     match auth {
         AuthConfig::None | AuthConfig::Inherit => None,
         AuthConfig::Bearer { token } => Some(json!({
@@ -711,7 +792,7 @@ fn auth_to_postman(auth: &AuthConfig) -> Option<Value> {
     }
 }
 
-fn body_to_postman(req: &ApiRequest) -> Option<Value> {
+fn body_to_collection_v2(req: &ApiRequest) -> Option<Value> {
     match req.body.mode {
         BodyMode::None => None,
         BodyMode::Raw => Some(json!({

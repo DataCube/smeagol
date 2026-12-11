@@ -35,16 +35,23 @@ pub fn highlight_json(text: &str, dark_mode: bool, font_size: f32) -> LayoutJob 
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' {
-                    i += 2;
+                    // Advance past '\' AND one full UTF-8 character safely (never land mid-codepoint)
+                    i += 1;
+                    if i < len {
+                        let step = text[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                        i += step;
+                    }
                     continue;
                 }
                 if bytes[i] == b'"' {
                     i += 1;
                     break;
                 }
-                i += 1;
+                let step = text[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+                i += step;
             }
-            let token = &text[start..i.min(len)];
+            let end = i.min(len);
+            let token = &text[start..end];
             // Look ahead past whitespace for ':' to distinguish object key vs string value
             let mut j = i;
             while j < len && matches!(bytes[j], b' ' | b'\t' | b'\r' | b'\n') {
@@ -109,5 +116,18 @@ pub fn format_bytes(bytes: usize) -> String {
         format!("{:.1} KB", bytes as f64 / 1024.0)
     } else {
         format!("{:.2} MB", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlight_json_never_panics_on_multibyte_escapes() {
+        // Malformed backslash followed by multi-byte UTF-8 char used to panic with byte index error
+        let tricky = "{\"k\": \"\\é\\🚀\", \"trailing\": \"\\";
+        let job = highlight_json(tricky, true, 12.0);
+        assert!(!job.text.is_empty());
     }
 }

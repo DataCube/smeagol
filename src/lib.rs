@@ -1,6 +1,8 @@
 pub mod assertions;
+pub mod codegen;
 pub mod exporters;
 pub mod http_client;
+pub mod i18n;
 pub mod importers;
 pub mod json_viewer;
 pub mod load_test;

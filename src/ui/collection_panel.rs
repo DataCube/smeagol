@@ -1,3 +1,4 @@
+use crate::i18n::{is_pt, tr};
 use crate::models::{ApiKeyLocation, AuthConfig, Collection, CollectionVariable, Folder, KeyValue};
 use crate::ui::request_panel::show_auth_fields;
 use crate::ui::theme::{ACCENT_ORANGE, COLLECTION_TEAL, Palette, WARN_AMBER};
@@ -39,11 +40,17 @@ pub fn show_collection_panel(
 
     // Header row: COL badge pill + editable collection name + quick actions
     ui.horizontal(|ui| {
-        badge_pill(ui, "COLEÇÃO", COLLECTION_BADGE_COLOR, palette.dark, 64.0);
+        badge_pill(
+            ui,
+            tr("COLLECTION", "COLEÇÃO"),
+            COLLECTION_BADGE_COLOR,
+            palette.dark,
+            64.0,
+        );
         if ui
             .add(
                 egui::TextEdit::singleline(&mut collection.name)
-                    .hint_text("Nome da coleção")
+                    .hint_text(tr("Collection name", "Nome da coleção"))
                     .desired_width(260.0),
             )
             .changed()
@@ -52,19 +59,31 @@ pub fn show_collection_panel(
         }
 
         if has_dups {
-            badge_pill(ui, "! VAR DUPLICADA", WARN_AMBER, palette.dark, 110.0)
-                .on_hover_text("Existem variáveis ativas com o mesmo nome. Corrija ou desative a mais antiga para salvar.");
+            badge_pill(
+                ui,
+                tr("! DUPLICATE VAR", "! VAR DUPLICADA"),
+                WARN_AMBER,
+                palette.dark,
+                110.0,
+            )
+            .on_hover_text(tr(
+                "There are active variables with the same name. Fix or disable the older one to save.",
+                "Existem variáveis ativas com o mesmo nome. Corrija ou desative a mais antiga para salvar.",
+            ));
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .button("Exportar (OpenAPI / YAML / JSON)")
+                .button(tr(
+                    "Export (OpenAPI / YAML / JSON)",
+                    "Exportar (OpenAPI / YAML / JSON)",
+                ))
                 .clicked()
             {
                 action = CollectionPanelAction::Export;
             }
             let add_btn = egui::Button::new(
-                RichText::new("+ Nova Requisição")
+                RichText::new(tr("+ New Request", "+ Nova Requisição"))
                     .color(Color32::WHITE)
                     .strong(),
             )
@@ -73,10 +92,11 @@ pub fn show_collection_panel(
                 action = CollectionPanelAction::NewRequest;
             }
             let save_resp = ui
-                .add_enabled(!has_dups, egui::Button::new("Salvar"))
-                .on_disabled_hover_text(
+                .add_enabled(!has_dups, egui::Button::new(tr("Save", "Salvar")))
+                .on_disabled_hover_text(tr(
+                    "Cannot save while duplicate variables are active",
                     "Não é possível salvar enquanto houver variáveis duplicadas ativas",
-                );
+                ));
             if save_resp.clicked() {
                 action = CollectionPanelAction::Save;
             }
@@ -85,7 +105,7 @@ pub fn show_collection_panel(
 
     ui.add_space(8.0);
 
-    // Postman-style underline sub-tabs: Visão Geral | Auth | Headers | Variáveis
+    // Underline sub-tabs: Overview | Auth | Headers | Variables
     let active_headers = collection
         .headers
         .iter()
@@ -103,7 +123,7 @@ pub fn show_collection_panel(
         if underline_tab(
             ui,
             *sub_tab == CollectionSubTab::Overview,
-            "Visão Geral",
+            tr("Overview", "Visão Geral"),
             None,
             false,
             palette,
@@ -136,7 +156,11 @@ pub fn show_collection_panel(
         {
             *sub_tab = CollectionSubTab::Headers;
         }
-        let vars_label = if has_dups { "! Variáveis" } else { "Variáveis" };
+        let vars_label = if has_dups {
+            tr("! Variables", "! Variáveis")
+        } else {
+            tr("Variables", "Variáveis")
+        };
         if underline_tab(
             ui,
             *sub_tab == CollectionSubTab::Variables,
@@ -205,17 +229,27 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
 
     // Metric summary cards row
     ui.columns(4, |cols| {
-        stat_card(&mut cols[0], "REQUISIÇÕES", &total_reqs.to_string(), palette);
-        stat_card(&mut cols[1], "PASTAS", &total_folders.to_string(), palette);
+        stat_card(
+            &mut cols[0],
+            tr("REQUESTS", "REQUISIÇÕES"),
+            &total_reqs.to_string(),
+            palette,
+        );
+        stat_card(
+            &mut cols[1],
+            tr("FOLDERS", "PASTAS"),
+            &total_folders.to_string(),
+            palette,
+        );
         stat_card(
             &mut cols[2],
-            "HEADERS HERDADOS",
+            tr("INHERITED HEADERS", "HEADERS HERDADOS"),
             &enabled_headers.to_string(),
             palette,
         );
         stat_card(
             &mut cols[3],
-            "VARIÁVEIS",
+            tr("VARIABLES", "VARIÁVEIS"),
             &enabled_vars.to_string(),
             palette,
         );
@@ -225,7 +259,7 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
 
     surface_card(palette).show(ui, |ui| {
         ui.label(
-            RichText::new("Detalhes da Coleção")
+            RichText::new(tr("Collection Details", "Detalhes da Coleção"))
                 .strong()
                 .size(13.5)
                 .color(palette.text_primary),
@@ -237,7 +271,10 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
             .num_columns(2)
             .spacing([14.0, 10.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Nome da Coleção:").color(palette.text_secondary));
+                ui.label(
+                    RichText::new(tr("Collection Name:", "Nome da Coleção:"))
+                        .color(palette.text_secondary),
+                );
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut collection.name).desired_width(field_w),
@@ -252,7 +289,10 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
                 if ui
                     .add(
                         egui::TextEdit::singleline(&mut collection.base_url)
-                            .hint_text("https://api.exemplo.com/v1")
+                            .hint_text(tr(
+                                "https://api.example.com/v1",
+                                "https://api.exemplo.com/v1",
+                            ))
                             .desired_width(field_w)
                             .font(egui::TextStyle::Monospace),
                     )
@@ -262,7 +302,10 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Autenticação Padrão:").color(palette.text_secondary));
+                ui.label(
+                    RichText::new(tr("Default Authentication:", "Autenticação Padrão:"))
+                        .color(palette.text_secondary),
+                );
                 ui.label(
                     RichText::new(collection.auth.label())
                         .strong()
@@ -270,11 +313,16 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
                 );
                 ui.end_row();
 
-                ui.label(RichText::new("Descrição:").color(palette.text_secondary));
+                ui.label(
+                    RichText::new(tr("Description:", "Descrição:")).color(palette.text_secondary),
+                );
                 if ui
                     .add(
                         egui::TextEdit::multiline(&mut collection.description)
-                            .hint_text("Documentação ou notas sobre esta coleção...")
+                            .hint_text(tr(
+                                "Documentation or notes about this collection...",
+                                "Documentação ou notas sobre esta coleção...",
+                            ))
                             .desired_width(field_w)
                             .desired_rows(4),
                     )
@@ -287,9 +335,10 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
 
         ui.add_space(8.0);
         ui.label(
-            RichText::new(
+            RichText::new(tr(
+                "All changes are automatically saved to disk (100% local, no cloud).",
                 "Todas as alterações são salvas automaticamente em disco (100% local, sem nuvem).",
-            )
+            ))
             .size(11.5)
             .color(palette.text_muted),
         );
@@ -330,14 +379,18 @@ fn show_collection_auth_tab(
 
     surface_card(palette).show(ui, |ui| {
         ui.label(
-            RichText::new("Autenticação Padrão da Coleção")
-                .strong()
-                .size(13.5),
+            RichText::new(tr(
+                "Collection Default Authentication",
+                "Autenticação Padrão da Coleção",
+            ))
+            .strong()
+            .size(13.5),
         );
         ui.label(
-            RichText::new(
+            RichText::new(tr(
+                "Requests set to 'Inherit from Collection' will automatically use this authentication.",
                 "Requisições configuradas com 'Herdar da Coleção' usarão automaticamente esta autenticação.",
-            )
+            ))
             .size(12.0)
             .color(palette.text_muted),
         );
@@ -352,7 +405,7 @@ fn show_collection_auth_tab(
         };
 
         let labels = [
-            "Sem Autenticação",
+            tr("No Auth", "Sem Autenticação"),
             "Bearer Token",
             "Basic Auth",
             "API Key",
@@ -360,7 +413,7 @@ fn show_collection_auth_tab(
         ];
 
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Tipo:").color(palette.text_secondary));
+            ui.label(RichText::new(tr("Type:", "Tipo:")).color(palette.text_secondary));
             let prev = kind_idx;
             egui::ComboBox::from_id_salt(("col_tab_auth_type", collection.id))
                 .width(190.0)
@@ -401,10 +454,14 @@ fn show_collection_auth_tab(
         ui.separator();
         ui.add_space(8.0);
         if ui
-            .button("Aplicar 'Herdar da Coleção' em todas as requisições")
-            .on_hover_text(
+            .button(tr(
+                "Apply 'Inherit from Collection' to all requests",
+                "Aplicar 'Herdar da Coleção' em todas as requisições",
+            ))
+            .on_hover_text(tr(
+                "Sets Auth = 'Inherit from Collection' on all requests in this collection",
                 "Define Auth = 'Herdar da Coleção' em todas as requisições desta coleção",
-            )
+            ))
             .clicked()
         {
             apply_all = true;
@@ -423,11 +480,17 @@ fn show_collection_headers_tab(
 
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Headers Padrão da Coleção")
-                .strong()
-                .color(palette.text_secondary),
+            RichText::new(tr(
+                "Collection Default Headers",
+                "Headers Padrão da Coleção",
+            ))
+            .strong()
+            .color(palette.text_secondary),
         );
-        if ui.small_button("+ Adicionar Header").clicked() {
+        if ui
+            .small_button(tr("+ Add Header", "+ Adicionar Header"))
+            .clicked()
+        {
             collection.headers.push(KeyValue::empty());
             changed = true;
         }
@@ -437,7 +500,7 @@ fn show_collection_headers_tab(
                 ("Accept", "application/json"),
                 ("X-API-Version", "1"),
                 ("Cache-Control", "no-cache"),
-                ("Accept-Language", "pt-BR,pt;q=0.9"),
+                ("Accept-Language", tr("en-US,en;q=0.9", "pt-BR,pt;q=0.9")),
             ];
             for (k, v) in presets {
                 if ui.button(format!("{k}: {v}")).clicked() {
@@ -450,9 +513,10 @@ fn show_collection_headers_tab(
     });
 
     ui.label(
-        RichText::new(
+        RichText::new(tr(
+            "These headers are automatically sent with all requests in this collection (supports {{variables}}). If a request defines the same header, the request value takes precedence.",
             "Estes headers são enviados automaticamente em todas as requisições desta coleção (suportam {{variaveis}}). Se uma requisição definir o mesmo header, o valor da requisição prevalece.",
-        )
+        ))
         .size(11.5)
         .color(palette.text_muted),
     );
@@ -476,18 +540,24 @@ fn show_collection_variables_tab(
 
     ui.horizontal(|ui| {
         ui.label(
-            RichText::new("Variáveis da Coleção")
+            RichText::new(tr("Collection Variables", "Variáveis da Coleção"))
                 .strong()
                 .color(palette.text_secondary),
         );
-        if ui.small_button("+ Adicionar Variável").clicked() {
+        if ui
+            .small_button(tr("+ Add Variable", "+ Adicionar Variável"))
+            .clicked()
+        {
             collection.variables.push(CollectionVariable::empty());
             changed = true;
         }
         if !collection.variables.is_empty() {
             if ui
-                .small_button("Resetar Correntes")
-                .on_hover_text("Copia 'Valor' para 'Valor Corrente' em todas as variáveis")
+                .small_button(tr("Reset Current", "Resetar Correntes"))
+                .on_hover_text(tr(
+                    "Copies 'Value' to 'Current Value' for all variables",
+                    "Copia 'Valor' para 'Valor Corrente' em todas as variáveis",
+                ))
                 .clicked()
             {
                 for v in &mut collection.variables {
@@ -496,10 +566,11 @@ fn show_collection_variables_tab(
                 changed = true;
             }
             if ui
-                .small_button("Persistir p/ Valor")
-                .on_hover_text(
+                .small_button(tr("Persist to Value", "Persistir p/ Valor"))
+                .on_hover_text(tr(
+                    "Copies 'Current Value' to 'Value' (including it in exports)",
                     "Copia 'Valor Corrente' para 'Valor' (passando a incluí-lo nas exportações)",
-                )
+                ))
                 .clicked()
             {
                 for v in &mut collection.variables {
@@ -513,9 +584,10 @@ fn show_collection_variables_tab(
     });
 
     ui.label(
-        RichText::new(
-            "Use {{chave}} nas requisições desta coleção. O 'Valor Corrente' é usado localmente nas execuções e NÃO é exportado; ao exportar a coleção, apenas a coluna 'Valor' é incluída (igual ao Postman).",
-        )
+        RichText::new(tr(
+            "Use {{key}} in requests within this collection. 'Current Value' is used locally when running requests and is NOT exported; when exporting the collection, only the 'Value' column is included.",
+            "Use {{chave}} nas requisições desta coleção. O 'Valor Corrente' é usado localmente nas execuções e NÃO é exportado; ao exportar a coleção, apenas a coluna 'Valor' é incluída.",
+        ))
         .size(11.5)
         .color(palette.text_muted),
     );
@@ -532,9 +604,10 @@ fn show_collection_variables_tab(
                 ui.horizontal(|ui| {
                     badge_pill(ui, "!", WARN_AMBER, palette.dark, 22.0);
                     ui.label(
-                        RichText::new(
+                        RichText::new(tr(
+                            "Active duplicate variable! Disable the older variable or rename the duplicate (highlighted in yellow) to save.",
                             "Variável duplicada ativa! Desative a variável mais antiga ou renomeie a duplicada (destacada em amarelo) para poder salvar.",
-                        )
+                        ))
                         .size(12.0)
                         .color(WARN_AMBER)
                         .strong(),
@@ -602,7 +675,7 @@ fn show_collection_vars_table(
                         ui.add_sized(
                             [key_w, 16.0],
                             egui::Label::new(
-                                RichText::new("CHAVE")
+                                RichText::new(tr("KEY", "CHAVE"))
                                     .size(10.5)
                                     .strong()
                                     .color(palette.text_muted),
@@ -611,7 +684,7 @@ fn show_collection_vars_table(
                         ui.add_sized(
                             [val_w, 16.0],
                             egui::Label::new(
-                                RichText::new("VALOR (EXPORTADO)")
+                                RichText::new(tr("VALUE (EXPORTED)", "VALOR (EXPORTADO)"))
                                     .size(10.5)
                                     .strong()
                                     .color(palette.text_muted),
@@ -620,16 +693,19 @@ fn show_collection_vars_table(
                         ui.add_sized(
                             [cur_w, 16.0],
                             egui::Label::new(
-                                RichText::new("VALOR CORRENTE (LOCAL)")
-                                    .size(10.5)
-                                    .strong()
-                                    .color(palette.accent),
+                                RichText::new(tr(
+                                    "CURRENT VALUE (LOCAL)",
+                                    "VALOR CORRENTE (LOCAL)",
+                                ))
+                                .size(10.5)
+                                .strong()
+                                .color(palette.accent),
                             ),
                         );
                         ui.add_sized(
                             [desc_w, 16.0],
                             egui::Label::new(
-                                RichText::new("DESCRIÇÃO")
+                                RichText::new(tr("DESCRIPTION", "DESCRIÇÃO"))
                                     .size(10.5)
                                     .strong()
                                     .color(palette.text_muted),
@@ -660,9 +736,10 @@ fn show_collection_vars_table(
 
                     if items.is_empty() {
                         ui.label(
-                            RichText::new(
+                            RichText::new(tr(
+                                "No variables defined. Click '+ Add Variable' above.",
                                 "Nenhuma variável cadastrada. Clique em '+ Adicionar Variável' acima.",
-                            )
+                            ))
                             .size(12.0)
                             .color(palette.text_muted),
                         );
@@ -702,17 +779,25 @@ fn show_collection_vars_table(
                                         }
 
                                         if is_dup {
-                                            badge_pill(ui, "!", WARN_AMBER, palette.dark, warn_w)
-                                                .on_hover_text(format!(
+                                            let dup_hint = if is_pt() {
+                                                format!(
                                                     "Variável duplicada '{}': já existe uma variável ativa com este nome. Desative a mais antiga ou altere o nome para salvar.",
                                                     item.key.trim()
-                                                ));
+                                                )
+                                            } else {
+                                                format!(
+                                                    "Duplicate variable '{}': an active variable with this name already exists. Disable the older one or rename it to save.",
+                                                    item.key.trim()
+                                                )
+                                            };
+                                            badge_pill(ui, "!", WARN_AMBER, palette.dark, warn_w)
+                                                .on_hover_text(dup_hint);
                                         } else {
                                             ui.add_space(warn_w);
                                         }
 
                                         let mut key_edit = egui::TextEdit::singleline(&mut item.key)
-                                            .hint_text("chave")
+                                            .hint_text(tr("key", "chave"))
                                             .clip_text(true)
                                             .font(egui::TextStyle::Monospace);
                                         if is_dup {
@@ -726,7 +811,10 @@ fn show_collection_vars_table(
                                             .add_sized(
                                                 [val_w, 24.0],
                                                 egui::TextEdit::singleline(&mut item.value)
-                                                    .hint_text("valor inicial (exportado)")
+                                                    .hint_text(tr(
+                                                        "initial value (exported)",
+                                                        "valor inicial (exportado)",
+                                                    ))
                                                     .clip_text(true)
                                                     .font(egui::TextStyle::Monospace),
                                             )
@@ -739,7 +827,10 @@ fn show_collection_vars_table(
                                             .add_sized(
                                                 [cur_w, 24.0],
                                                 egui::TextEdit::singleline(&mut item.current_value)
-                                                    .hint_text("valor corrente (usado nas reqs)")
+                                                    .hint_text(tr(
+                                                        "current value (used in reqs)",
+                                                        "valor corrente (usado nas reqs)",
+                                                    ))
                                                     .clip_text(true)
                                                     .font(egui::TextStyle::Monospace),
                                             )
@@ -752,7 +843,7 @@ fn show_collection_vars_table(
                                             .add_sized(
                                                 [desc_w, 24.0],
                                                 egui::TextEdit::singleline(&mut item.description)
-                                                    .hint_text("descrição")
+                                                    .hint_text(tr("description", "descrição"))
                                                     .clip_text(true),
                                             )
                                             .changed()
@@ -775,7 +866,10 @@ fn show_collection_vars_table(
                                                     )
                                                     .frame(false),
                                                 )
-                                                .on_hover_text("Remover variável")
+                                                .on_hover_text(tr(
+                                                    "Remove variable",
+                                                    "Remover variável",
+                                                ))
                                                 .clicked()
                                             {
                                                 remove_idx = Some(idx);

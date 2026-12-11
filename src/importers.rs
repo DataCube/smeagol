@@ -1,17 +1,19 @@
+use crate::i18n::tr;
 use crate::models::{
     ApiKeyLocation, ApiRequest, AuthConfig, BodyMode, Collection, CollectionVariable, Folder,
-    FormDataField, FormFieldKind, HttpMethod, KeyValue, RawContentType, RequestBody,
+    FormDataField, FormFieldKind, HttpMethod, KeyValue, RawContentType, RequestBody, SavedExample,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DetectedFormat {
     OpenApi3,
     Swagger2,
-    PostmanV2,
+    CollectionV2,
     SmeagolNative,
 }
 
@@ -20,19 +22,31 @@ impl DetectedFormat {
         match self {
             DetectedFormat::OpenApi3 => "OpenAPI 3.x",
             DetectedFormat::Swagger2 => "Swagger 2.0",
-            DetectedFormat::PostmanV2 => "Postman Collection v2",
-            DetectedFormat::SmeagolNative => "Coleção Smeagol",
+            DetectedFormat::CollectionV2 => "Collection v2.1 (JSON)",
+            DetectedFormat::SmeagolNative => tr("Smeagol Collection", "Coleção Smeagol"),
         }
     }
 }
 
+/// Maximum spec/collection file size accepted on import (25 MB) to avoid OOM on untrusted files.
+pub const MAX_IMPORT_FILE_BYTES: u64 = 25 * 1024 * 1024;
+
 pub fn import_collection_from_file(path: &Path) -> Result<(Collection, DetectedFormat), String> {
+    let meta = fs::metadata(path)
+        .map_err(|e| format!("Failed to access file '{}': {e}", path.display()))?;
+    if meta.len() > MAX_IMPORT_FILE_BYTES {
+        return Err(format!(
+            "File '{}' exceeds the {} MB import size limit.",
+            path.display(),
+            MAX_IMPORT_FILE_BYTES / (1024 * 1024)
+        ));
+    }
     let raw = fs::read_to_string(path)
-        .map_err(|e| format!("Falha ao ler arquivo '{}': {e}", path.display()))?;
+        .map_err(|e| format!("Failed to read file '{}': {e}", path.display()))?;
     import_collection_from_str(&raw)
 }
 
-/// Auto-detects JSON or YAML and parses OpenAPI 3.x, Swagger 2.0, Postman v2.x, or Smeagol native Collection.
+/// Auto-detects JSON or YAML and parses OpenAPI 3.x, Swagger 2.0, Collection v2.x, or Smeagol native Collection.
 pub fn import_collection_from_str(content: &str) -> Result<(Collection, DetectedFormat), String> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
@@ -71,17 +85,9 @@ pub fn import_collection_from_str(content: &str) -> Result<(Collection, Detected
         let col = parse_swagger2(&root)?;
         return Ok((col, DetectedFormat::Swagger2));
     }
-    if root.get("info").and_then(|i| i.get("_postman_id")).is_some()
-        || root
-            .get("info")
-            .and_then(|i| i.get("schema"))
-            .and_then(|s| s.as_str())
-            .map(|s| s.contains("getpostman.com"))
-            .unwrap_or(false)
-        || (root.get("info").is_some() && root.get("item").and_then(|v| v.as_array()).is_some())
-    {
-        let col = parse_postman_v2(&root)?;
-        return Ok((col, DetectedFormat::PostmanV2));
+    if root.get("info").is_some() && root.get("item").and_then(|v| v.as_array()).is_some() {
+        let col = parse_collection_v2(&root)?;
+        return Ok((col, DetectedFormat::CollectionV2));
     }
 
     // Try native Smeagol Collection
@@ -89,7 +95,10 @@ pub fn import_collection_from_str(content: &str) -> Result<(Collection, Detected
         return Ok((col, DetectedFormat::SmeagolNative));
     }
 
-    Err("Formato não reconhecido. Suportados: OpenAPI 3.0/3.1 (YAML/JSON), Swagger 2.0 (YAML/JSON), Postman Collection v2.1 (JSON) e Coleção Smeagol (YAML/JSON).".to_string())
+    Err(
+        "Unrecognized format. Supported: OpenAPI 3.0/3.1 (YAML/JSON), Swagger 2.0 (YAML/JSON), Collection v2.1 (JSON), and Smeagol Collection (YAML/JSON)."
+            .to_string(),
+    )
 }
 
 // ============================================================================
@@ -239,6 +248,72 @@ fn parse_openapi3(root: &Value) -> Result<Collection, String> {
             if let Some(body_raw) = op.get("requestBody") {
                 let body_obj = resolve_ref(root, body_raw, 0);
                 parse_openapi3_request_body(root, &body_obj, &mut req);
+            }
+
+            // Documented Responses -> Saved Examples
+            if let Some(responses) = op.get("responses").and_then(Value::as_object) {
+                for (status_key, resp_raw) in responses {
+                    let resp_obj = resolve_ref(root, resp_raw, 0);
+                    let status_code = status_key.parse::<u16>().ok();
+                    let resp_desc = resp_obj
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+
+                    let mut response_body = String::new();
+                    let mut preview_language = String::new();
+                    let mut response_headers = Vec::new();
+
+                    if let Some(content) = resp_obj.get("content").and_then(Value::as_object) {
+                        let chosen = content
+                            .iter()
+                            .find(|(k, _)| k.contains("json"))
+                            .or_else(|| content.iter().next());
+                        if let Some((mime, media)) = chosen {
+                            response_headers.push(KeyValue::new("Content-Type", mime.clone()));
+                            if mime.contains("json") {
+                                preview_language = "json".to_string();
+                            } else if mime.contains("xml") {
+                                preview_language = "xml".to_string();
+                            } else if mime.contains("html") {
+                                preview_language = "html".to_string();
+                            } else {
+                                preview_language = "text".to_string();
+                            }
+
+                            let ex_val = extract_media_example(root, media);
+                            if !ex_val.is_null() {
+                                response_body = match ex_val {
+                                    Value::String(s) => s,
+                                    other => serde_json::to_string_pretty(&other).unwrap_or_default(),
+                                };
+                            }
+                        }
+                    }
+
+                    if !response_body.is_empty() || !resp_desc.is_empty() {
+                        let example_name = if resp_desc.is_empty() {
+                            format!("Resposta {status_key}")
+                        } else {
+                            format!("{status_key} — {resp_desc}")
+                        };
+                        req.examples.push(SavedExample {
+                            id: Uuid::new_v4(),
+                            name: example_name,
+                            status_code,
+                            status_text: resp_desc.to_string(),
+                            request_method: req.method.clone(),
+                            request_url: req.url.clone(),
+                            request_query_params: req.query_params.clone(),
+                            request_headers: req.headers.clone(),
+                            request_body: req.body.raw_content.clone(),
+                            response_headers,
+                            response_body,
+                            preview_language,
+                        });
+                    }
+                }
             }
 
             // Place in folder by first tag
@@ -713,96 +788,25 @@ fn parse_swagger2(root: &Value) -> Result<Collection, String> {
 }
 
 // ============================================================================
-// Postman Collection v2.x Importer
+// Collection v2.x Importer
 // ============================================================================
 
-fn parse_postman_v2(root: &Value) -> Result<Collection, String> {
-    let name = root
-        .pointer("/info/name")
-        .and_then(Value::as_str)
-        .unwrap_or("Coleção Postman Importada");
-    let description = root
-        .pointer("/info/description")
-        .and_then(Value::as_str)
-        .or_else(|| root.pointer("/info/description/content").and_then(Value::as_str))
-        .unwrap_or("");
-
-    let mut collection = Collection::new(name);
-    collection.description = description.to_string();
-
-    if let Some(auth_val) = root.get("auth") {
-        collection.auth = parse_postman_auth(auth_val);
+fn extract_v2_description(val: Option<&Value>) -> String {
+    match val {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(obj)) => obj
+            .get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
     }
-
-    if let Some(vars) = root.get("variable").and_then(Value::as_array) {
-        for v in vars {
-            let key = v.get("key").and_then(Value::as_str).unwrap_or("");
-            let val = v.get("value").and_then(Value::as_str).unwrap_or("");
-            let disabled = v.get("disabled").and_then(Value::as_bool).unwrap_or(false);
-            if !key.is_empty() {
-                collection.variables.push(CollectionVariable {
-                    enabled: !disabled,
-                    key: key.to_string(),
-                    value: val.to_string(),
-                    current_value: val.to_string(),
-                    description: String::new(),
-                });
-            }
-        }
-    }
-
-    if let Some(items) = root.get("item").and_then(Value::as_array) {
-        for item in items {
-            if item.get("item").and_then(Value::as_array).is_some() {
-                collection.folders.push(parse_postman_folder(item));
-            } else if item.get("request").is_some() {
-                collection.requests.push(parse_postman_request(item));
-            }
-        }
-    }
-
-    Ok(collection)
 }
 
-fn parse_postman_folder(item: &Value) -> Folder {
-    let name = item
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("Pasta");
-    let mut folder = Folder::new(name);
-    if let Some(children) = item.get("item").and_then(Value::as_array) {
-        for child in children {
-            if child.get("item").and_then(Value::as_array).is_some() {
-                folder.folders.push(parse_postman_folder(child));
-            } else if child.get("request").is_some() {
-                folder.requests.push(parse_postman_request(child));
-            }
-        }
-    }
-    folder
-}
-
-fn parse_postman_request(item: &Value) -> ApiRequest {
-    let name = item
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("Requisição");
-    let req_val = item.get("request").unwrap_or(&Value::Null);
-
-    let method = req_val
-        .get("method")
-        .and_then(Value::as_str)
-        .map(HttpMethod::from_str_loose)
-        .unwrap_or(HttpMethod::Get);
-
-    let (raw_url, query_params, path_params) = match req_val.get("url") {
+fn extract_v2_url(url_val: Option<&Value>) -> (String, Vec<KeyValue>, Vec<KeyValue>) {
+    match url_val {
         Some(Value::String(s)) => (s.clone(), Vec::new(), Vec::new()),
         Some(Value::Object(obj)) => {
-            let raw = obj
-                .get("raw")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
             let q = obj
                 .get("query")
                 .and_then(Value::as_array)
@@ -816,15 +820,12 @@ fn parse_postman_request(item: &Value) -> ApiRequest {
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_string(),
-                            description: p
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
+                            description: extract_v2_description(p.get("description")),
                         })
-                        .collect()
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+
             let path_vars = obj
                 .get("variable")
                 .and_then(Value::as_array)
@@ -838,60 +839,360 @@ fn parse_postman_request(item: &Value) -> ApiRequest {
                                 .and_then(Value::as_str)
                                 .unwrap_or("")
                                 .to_string(),
-                            description: p
-                                .get("description")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
+                            description: extract_v2_description(p.get("description")),
                         })
-                        .collect()
+                        .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
+
+            let raw = obj
+                .get("raw")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    let protocol = obj.get("protocol").and_then(Value::as_str).unwrap_or("");
+                    let host = match obj.get("host") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(arr)) => arr
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("."),
+                        _ => String::new(),
+                    };
+                    let port = obj.get("port").and_then(Value::as_str).unwrap_or("");
+                    let path = match obj.get("path") {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Array(arr)) => arr
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join("/"),
+                        _ => String::new(),
+                    };
+
+                    let mut built = String::new();
+                    if !protocol.is_empty() && !host.is_empty() {
+                        built.push_str(protocol);
+                        built.push_str("://");
+                    }
+                    built.push_str(&host);
+                    if !port.is_empty() {
+                        built.push(':');
+                        built.push_str(port);
+                    }
+                    if !path.is_empty() {
+                        if !built.is_empty() && !path.starts_with('/') {
+                            built.push('/');
+                        }
+                        built.push_str(&path);
+                    }
+                    let enabled_q: Vec<String> = q
+                        .iter()
+                        .filter(|kv| kv.enabled && !kv.key.is_empty())
+                        .map(|kv| format!("{}={}", kv.key, kv.value))
+                        .collect();
+                    if !enabled_q.is_empty() {
+                        built.push('?');
+                        built.push_str(&enabled_q.join("&"));
+                    }
+                    built
+                });
+
             (raw, q, path_vars)
         }
         _ => (String::new(), Vec::new(), Vec::new()),
+    }
+}
+
+fn parse_v2_headers(val: Option<&Value>) -> Vec<KeyValue> {
+    let mut out = Vec::new();
+    if let Some(headers) = val.and_then(Value::as_array) {
+        for h in headers {
+            let key = h
+                .get("key")
+                .or_else(|| h.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if key.is_empty() {
+                continue;
+            }
+            out.push(KeyValue {
+                enabled: !h.get("disabled").and_then(Value::as_bool).unwrap_or(false),
+                key: key.to_string(),
+                value: h.get("value").and_then(Value::as_str).unwrap_or("").to_string(),
+                description: extract_v2_description(h.get("description")),
+            });
+        }
+    }
+    out
+}
+
+fn render_v2_body_preview(body: &Value) -> String {
+    let parsed = parse_v2_body(body);
+    match parsed.mode {
+        BodyMode::None => String::new(),
+        BodyMode::Raw => parsed.raw_content,
+        BodyMode::UrlEncoded => parsed
+            .url_encoded
+            .iter()
+            .filter(|kv| kv.enabled)
+            .map(|kv| format!("{}={}", kv.key, kv.value))
+            .collect::<Vec<_>>()
+            .join("&"),
+        BodyMode::Multipart => parsed
+            .multipart
+            .iter()
+            .filter(|f| f.enabled)
+            .map(|f| match f.kind {
+                FormFieldKind::Text => format!("{}: {}", f.key, f.value),
+                FormFieldKind::File => format!("{}: @{}", f.key, f.value),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+        BodyMode::Binary => parsed.binary_path,
+        BodyMode::GraphQl => {
+            if parsed.graphql_variables.trim().is_empty() || parsed.graphql_variables.trim() == "{}"
+            {
+                parsed.graphql_query
+            } else {
+                format!(
+                    "{}\n\n# Variables\n{}",
+                    parsed.graphql_query, parsed.graphql_variables
+                )
+            }
+        }
+    }
+}
+
+fn infer_preview_language(
+    explicit: Option<&str>,
+    headers: &[KeyValue],
+    body: &str,
+) -> String {
+    if let Some(lang) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
+        return lang.to_ascii_lowercase();
+    }
+    if let Some(ct) = headers
+        .iter()
+        .find(|h| h.key.eq_ignore_ascii_case("content-type"))
+        .map(|h| h.value.to_ascii_lowercase())
+    {
+        if ct.contains("json") {
+            return "json".to_string();
+        }
+        if ct.contains("xml") {
+            return "xml".to_string();
+        }
+        if ct.contains("html") {
+            return "html".to_string();
+        }
+    }
+    let trimmed = body.trim();
+    if (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+    {
+        return "json".to_string();
+    }
+    if trimmed.starts_with('<') && trimmed.ends_with('>') {
+        return "xml".to_string();
+    }
+    "text".to_string()
+}
+
+fn parse_v2_examples(item: &Value, fallback_req: &ApiRequest) -> Vec<SavedExample> {
+    let mut examples = Vec::new();
+    let Some(arr) = item.get("response").and_then(Value::as_array) else {
+        return examples;
     };
+
+    for (idx, resp) in arr.iter().enumerate() {
+        let name = resp
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Example {}", idx + 1));
+
+        let status_code = resp.get("code").and_then(|v| {
+            v.as_u64()
+                .and_then(|c| u16::try_from(c).ok())
+                .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u16>().ok()))
+        });
+        let status_text = resp
+            .get("status")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let response_headers = parse_v2_headers(resp.get("header"));
+        let response_body = match resp.get("body") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Null) | None => String::new(),
+            Some(other) => serde_json::to_string_pretty(other).unwrap_or_default(),
+        };
+        let preview_language = infer_preview_language(
+            resp.get("previewLanguage").and_then(Value::as_str),
+            &response_headers,
+            &response_body,
+        );
+
+        let (request_method, request_url, request_query_params, request_headers, request_body) =
+            if let Some(orig) = resp.get("originalRequest") {
+                let m = orig
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .map(HttpMethod::from_str_loose)
+                    .unwrap_or_else(|| fallback_req.method.clone());
+                let (u, q, _) = extract_v2_url(orig.get("url"));
+                let url = if u.is_empty() {
+                    fallback_req.url.clone()
+                } else {
+                    u
+                };
+                let hdrs = parse_v2_headers(orig.get("header"));
+                let body = orig
+                    .get("body")
+                    .map(render_v2_body_preview)
+                    .unwrap_or_default();
+                (m, url, q, hdrs, body)
+            } else {
+                (
+                    fallback_req.method.clone(),
+                    fallback_req.url.clone(),
+                    fallback_req.query_params.clone(),
+                    fallback_req.headers.clone(),
+                    String::new(),
+                )
+            };
+
+        examples.push(SavedExample {
+            id: Uuid::new_v4(),
+            name,
+            status_code,
+            status_text,
+            request_method,
+            request_url,
+            request_query_params,
+            request_headers,
+            request_body,
+            response_headers,
+            response_body,
+            preview_language,
+        });
+    }
+
+    examples
+}
+
+fn parse_collection_v2(root: &Value) -> Result<Collection, String> {
+    let name = root
+        .pointer("/info/name")
+        .and_then(Value::as_str)
+        .unwrap_or("Imported Collection");
+    let description = extract_v2_description(root.pointer("/info/description"));
+
+    let mut collection = Collection::new(name);
+    collection.description = description;
+
+    if let Some(auth_val) = root.get("auth") {
+        collection.auth = parse_v2_auth(auth_val);
+    }
+
+    if let Some(vars) = root.get("variable").and_then(Value::as_array) {
+        for v in vars {
+            let key = v.get("key").and_then(Value::as_str).unwrap_or("");
+            let val = v.get("value").and_then(Value::as_str).unwrap_or("");
+            let disabled = v.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+            if !key.is_empty() {
+                collection.variables.push(CollectionVariable {
+                    enabled: !disabled,
+                    key: key.to_string(),
+                    value: val.to_string(),
+                    current_value: val.to_string(),
+                    description: extract_v2_description(v.get("description")),
+                });
+            }
+        }
+    }
+
+    if let Some(items) = root.get("item").and_then(Value::as_array) {
+        for item in items {
+            if item.get("request").is_some() {
+                collection.requests.push(parse_v2_request(item));
+            } else if item.get("item").and_then(Value::as_array).is_some() {
+                collection.folders.push(parse_v2_folder(item));
+            }
+        }
+    }
+
+    Ok(collection)
+}
+
+fn parse_v2_folder(item: &Value) -> Folder {
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Folder");
+    let mut folder = Folder::new(name);
+    folder.description = extract_v2_description(item.get("description"));
+    if let Some(children) = item.get("item").and_then(Value::as_array) {
+        for child in children {
+            if child.get("request").is_some() {
+                folder.requests.push(parse_v2_request(child));
+            } else if child.get("item").and_then(Value::as_array).is_some() {
+                folder.folders.push(parse_v2_folder(child));
+            }
+        }
+    }
+    folder
+}
+
+fn parse_v2_request(item: &Value) -> ApiRequest {
+    let name = item
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("Request");
+    let req_val = item.get("request").unwrap_or(&Value::Null);
+
+    let method = req_val
+        .get("method")
+        .and_then(Value::as_str)
+        .map(HttpMethod::from_str_loose)
+        .unwrap_or(HttpMethod::Get);
+
+    let (raw_url, query_params, path_params) = extract_v2_url(req_val.get("url"));
 
     let mut req = ApiRequest::new(name, method, raw_url);
     req.headers.clear();
     req.query_params = query_params;
     req.path_params = path_params;
 
-    if let Some(desc) = req_val.get("description").and_then(Value::as_str) {
-        req.description = desc.to_string();
-    }
+    let req_desc = extract_v2_description(req_val.get("description"));
+    req.description = if !req_desc.is_empty() {
+        req_desc
+    } else {
+        extract_v2_description(item.get("description"))
+    };
 
-    if let Some(headers) = req_val.get("header").and_then(Value::as_array) {
-        for h in headers {
-            let key = h.get("key").and_then(Value::as_str).unwrap_or("");
-            if key.is_empty() {
-                continue;
-            }
-            req.headers.push(KeyValue {
-                enabled: !h.get("disabled").and_then(Value::as_bool).unwrap_or(false),
-                key: key.to_string(),
-                value: h.get("value").and_then(Value::as_str).unwrap_or("").to_string(),
-                description: h
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-            });
-        }
-    }
+    req.headers = parse_v2_headers(req_val.get("header"));
 
     if let Some(auth_val) = req_val.get("auth") {
-        req.auth = parse_postman_auth(auth_val);
+        req.auth = parse_v2_auth(auth_val);
     }
 
     if let Some(body_val) = req_val.get("body") {
-        req.body = parse_postman_body(body_val);
+        req.body = parse_v2_body(body_val);
     }
+
+    req.examples = parse_v2_examples(item, &req);
 
     req
 }
 
-fn parse_postman_auth(auth: &Value) -> AuthConfig {
+fn parse_v2_auth(auth: &Value) -> AuthConfig {
     let auth_type = auth.get("type").and_then(Value::as_str).unwrap_or("");
     let get_attr = |section: &str, key: &str| -> String {
         if let Some(arr) = auth.get(section).and_then(Value::as_array) {
@@ -947,7 +1248,7 @@ fn parse_postman_auth(auth: &Value) -> AuthConfig {
     }
 }
 
-fn parse_postman_body(body: &Value) -> RequestBody {
+fn parse_v2_body(body: &Value) -> RequestBody {
     let mut out = RequestBody::default();
     let mode = body.get("mode").and_then(Value::as_str).unwrap_or("");
     match mode {
@@ -1091,7 +1392,9 @@ pub fn import_curl_command(input: &str) -> Result<ApiRequest, String> {
                         let key = k.trim();
                         let val = v.trim();
                         if key.eq_ignore_ascii_case("authorization")
-                            && val.to_lowercase().starts_with("bearer ")
+                            && val.len() >= 7
+                            && val.is_char_boundary(7)
+                            && val[..7].eq_ignore_ascii_case("bearer ")
                         {
                             req.auth = AuthConfig::Bearer {
                                 token: val[7..].trim().to_string(),

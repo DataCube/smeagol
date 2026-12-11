@@ -73,6 +73,9 @@ struct SingleSample {
     error: Option<String>,
 }
 
+/// Safety upper bound to prevent accidental OOM from extreme load-test configurations.
+pub const MAX_LOAD_TEST_REQUESTS: usize = 100_000;
+
 /// Runs a full async load test and returns the statistical `LoadTestReport`.
 /// Optionally pushes live `LoadTestEvent::Progress` updates via `event_tx`.
 pub async fn run_load_test(
@@ -84,9 +87,9 @@ pub async fn run_load_test(
     repaint_ctx: Option<egui::Context>,
 ) -> Result<LoadTestReport, String> {
     if req.method.is_websocket() {
-        return Err("Teste de carga suporta requisições HTTP/HTTPS/GraphQL (não WebSocket).".to_string());
+        return Err("Load testing supports HTTP/HTTPS/GraphQL requests (not WebSocket).".to_string());
     }
-    let total = config.total_requests.max(1);
+    let total = config.total_requests.clamp(1, MAX_LOAD_TEST_REQUESTS);
     let concurrency = config.concurrency.clamp(1, total).min(2000);
 
     let proxy_url = interpolate(req.settings.proxy_url.trim(), &ctx.variables);

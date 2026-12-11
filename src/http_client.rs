@@ -14,6 +14,11 @@ use std::path::Path;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+/// Maximum response body size read into memory (50 MB) to prevent OOM on huge/infinite streams.
+pub const MAX_RESPONSE_BYTES: usize = 50 * 1024 * 1024;
+/// Maximum upload file size read into memory (100 MB).
+pub const MAX_UPLOAD_FILE_BYTES: u64 = 100 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ClientCacheKey {
     timeout_secs: u64,
@@ -241,11 +246,18 @@ pub async fn execute_http_request_with_client(
     // Apply local Cookie Jar if enabled and user didn't override Cookie header
     if req.settings.send_cookies && !has_cookie_header {
         if let Some(host) = url.host_str() {
+            let is_https = url.scheme().eq_ignore_ascii_case("https");
             let path = url.path();
             let matching: Vec<String> = ctx
                 .cookies
                 .iter()
-                .filter(|c| domain_matches(host, &c.domain) && path.starts_with(&c.path))
+                .filter(|c| {
+                    (!c.secure || is_https)
+                        && domain_matches(host, &c.domain)
+                        && path_matches(path, &c.path)
+                        && is_safe_cookie_token(&c.name)
+                        && is_safe_cookie_value(&c.value)
+                })
                 .map(|c| format!("{}={}", c.name, c.value))
                 .collect();
             if !matching.is_empty() {
@@ -300,8 +312,18 @@ pub async fn execute_http_request_with_client(
                     }
                     FormFieldKind::File => {
                         let path = Path::new(&val);
+                        let meta = tokio::fs::metadata(path).await.map_err(|e| {
+                            format!("Failed to access upload file '{}': {e}", path.display())
+                        })?;
+                        if meta.len() > MAX_UPLOAD_FILE_BYTES {
+                            return Err(format!(
+                                "Upload file '{}' exceeds the {} MB safety limit.",
+                                path.display(),
+                                MAX_UPLOAD_FILE_BYTES / (1024 * 1024)
+                            ));
+                        }
                         let bytes = tokio::fs::read(path).await.map_err(|e| {
-                            format!("Falha ao ler arquivo '{}' para upload: {e}", path.display())
+                            format!("Failed to read upload file '{}': {e}", path.display())
                         })?;
                         let file_name = path
                             .file_name()
@@ -324,11 +346,20 @@ pub async fn execute_http_request_with_client(
         BodyMode::Binary => {
             let file_path = interpolate(req.body.binary_path.trim(), &ctx.variables);
             if file_path.is_empty() {
-                return Err("Nenhum arquivo binário selecionado no corpo da requisição.".to_string());
+                return Err("No binary file selected in request body.".to_string());
+            }
+            let meta = tokio::fs::metadata(&file_path)
+                .await
+                .map_err(|e| format!("Failed to access binary file '{file_path}': {e}"))?;
+            if meta.len() > MAX_UPLOAD_FILE_BYTES {
+                return Err(format!(
+                    "Binary file '{file_path}' exceeds the {} MB safety limit.",
+                    MAX_UPLOAD_FILE_BYTES / (1024 * 1024)
+                ));
             }
             let bytes = tokio::fs::read(&file_path)
                 .await
-                .map_err(|e| format!("Falha ao ler arquivo binário '{file_path}': {e}"))?;
+                .map_err(|e| format!("Failed to read binary file '{file_path}': {e}"))?;
             if !has_content_type {
                 headers.insert(
                     HeaderName::from_static("content-type"),
@@ -393,11 +424,21 @@ pub async fn execute_http_request_with_client(
         resp_headers.push((k, v));
     }
 
-    let body_bytes = resp
-        .bytes()
+    let mut resp = resp;
+    let mut body_bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
         .await
-        .map_err(|e| format!("Erro ao ler corpo da resposta: {e}"))?
-        .to_vec();
+        .map_err(|e| format!("Error reading response body: {e}"))?
+    {
+        if body_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(format!(
+                "Response body exceeded the {} MB safety limit.",
+                MAX_RESPONSE_BYTES / (1024 * 1024)
+            ));
+        }
+        body_bytes.extend_from_slice(&chunk);
+    }
 
     let duration_ms = start.elapsed().as_millis() as u64;
     let size_bytes = body_bytes.len();
@@ -517,21 +558,54 @@ fn apply_auth_headers(
 fn domain_matches(host: &str, cookie_domain: &str) -> bool {
     let h = host.to_lowercase();
     let d = cookie_domain.trim_start_matches('.').to_lowercase();
-    if d.is_empty() {
+    if d.is_empty() || h.is_empty() {
         return false;
     }
     h == d || h.ends_with(&format!(".{d}"))
+}
+
+/// RFC 6265 §5.1.4 path matching: prevents `/admin` from matching `/admin-panel`.
+fn path_matches(req_path: &str, cookie_path: &str) -> bool {
+    let cp = if cookie_path.is_empty() { "/" } else { cookie_path };
+    if req_path == cp {
+        return true;
+    }
+    if req_path.starts_with(cp) {
+        if cp.ends_with('/') {
+            return true;
+        }
+        if req_path.as_bytes().get(cp.len()) == Some(&b'/') {
+            return true;
+        }
+    }
+    false
+}
+
+fn is_safe_cookie_token(s: &str) -> bool {
+    !s.is_empty()
+        && !s
+            .bytes()
+            .any(|b| b <= 0x20 || b == 0x7f || matches!(b, b';' | b'=' | b','))
+}
+
+fn is_safe_cookie_value(s: &str) -> bool {
+    !s.bytes().any(|b| b < 0x20 || b == 0x7f || b == b';')
 }
 
 pub fn parse_set_cookie(raw: &str, default_domain: &str) -> Option<CookieEntry> {
     let mut parts = raw.split(';');
     let first = parts.next()?.trim();
     let (name, value) = first.split_once('=')?;
+    let name = name.trim();
+    let value = value.trim();
+    if !is_safe_cookie_token(name) || !is_safe_cookie_value(value) {
+        return None;
+    }
 
     let mut cookie = CookieEntry {
         domain: default_domain.to_string(),
-        name: name.trim().to_string(),
-        value: value.trim().to_string(),
+        name: name.to_string(),
+        value: value.to_string(),
         path: "/".to_string(),
         http_only: false,
         secure: false,
@@ -542,8 +616,22 @@ pub fn parse_set_cookie(raw: &str, default_domain: &str) -> Option<CookieEntry> 
         let attr = attr.trim();
         if let Some((k, v)) = attr.split_once('=') {
             match k.trim().to_lowercase().as_str() {
-                "domain" => cookie.domain = v.trim().to_string(),
-                "path" => cookie.path = v.trim().to_string(),
+                "domain" => {
+                    let candidate = v.trim().trim_start_matches('.');
+                    // RFC 6265: reject cross-domain Set-Cookie spoofing; only accept if response host matches
+                    if !candidate.is_empty()
+                        && !candidate.contains('/')
+                        && domain_matches(default_domain, candidate)
+                    {
+                        cookie.domain = candidate.to_string();
+                    }
+                }
+                "path" => {
+                    let p = v.trim();
+                    if p.starts_with('/') {
+                        cookie.path = p.to_string();
+                    }
+                }
                 "expires" => cookie.expires = Some(v.trim().to_string()),
                 "max-age" => {
                     if cookie.expires.is_none() {
@@ -562,4 +650,37 @@ pub fn parse_set_cookie(raw: &str, default_domain: &str) -> Option<CookieEntry> 
     }
 
     Some(cookie)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_path_matching_follows_rfc6265_boundaries() {
+        assert!(path_matches("/admin", "/admin"));
+        assert!(path_matches("/admin/users", "/admin"));
+        assert!(path_matches("/admin/users", "/admin/"));
+        assert!(path_matches("/anything", "/"));
+        assert!(!path_matches("/admin-panel", "/admin"));
+    }
+
+    #[test]
+    fn set_cookie_rejects_cross_domain_spoofing() {
+        let c = parse_set_cookie("sid=abc; Domain=bank.com; Path=/; Secure", "evil.com")
+            .expect("valid cookie");
+        assert_eq!(c.domain, "evil.com");
+        assert!(c.secure);
+
+        let sub = parse_set_cookie("sid=abc; Domain=.example.com; Path=/api", "api.example.com")
+            .expect("valid subdomain cookie");
+        assert_eq!(sub.domain, "example.com");
+        assert_eq!(sub.path, "/api");
+    }
+
+    #[test]
+    fn set_cookie_rejects_control_char_injection() {
+        assert!(parse_set_cookie("sid=abc\r\nX-Evil: 1", "example.com").is_none());
+        assert!(parse_set_cookie("bad name=abc", "example.com").is_none());
+    }
 }

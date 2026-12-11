@@ -55,11 +55,16 @@ pub struct JsonTreeDoc {
     pub lines: Vec<JsonLine>,
 }
 
+const MAX_JSON_TREE_DEPTH: usize = 128;
+const MAX_JSON_TREE_LINES: usize = 500_000;
+
 impl JsonTreeDoc {
     pub fn parse(raw: &str) -> Option<Self> {
         let val: Value = serde_json::from_str(raw.trim()).ok()?;
         let mut lines = Vec::new();
-        build_lines(&val, 0, None, false, &mut lines);
+        if !build_lines(&val, 0, None, false, &mut lines) {
+            return None;
+        }
         Some(Self { lines })
     }
 
@@ -132,7 +137,10 @@ fn build_lines(
     key: Option<String>,
     trailing_comma: bool,
     out: &mut Vec<JsonLine>,
-) {
+) -> bool {
+    if indent > MAX_JSON_TREE_DEPTH || out.len() >= MAX_JSON_TREE_LINES {
+        return false;
+    }
     match val {
         Value::Object(map) => {
             if map.is_empty() {
@@ -145,7 +153,7 @@ fn build_lines(
                     trailing_comma,
                     search_text,
                 });
-                return;
+                return true;
             }
             let open_idx = out.len();
             let search_text = make_search_text(key.as_deref(), "{");
@@ -162,7 +170,9 @@ fn build_lines(
             });
             let len = map.len();
             for (i, (k, v)) in map.iter().enumerate() {
-                build_lines(v, indent + 1, Some(k.clone()), i + 1 < len, out);
+                if !build_lines(v, indent + 1, Some(k.clone()), i + 1 < len, out) {
+                    return false;
+                }
             }
             let close_idx = out.len();
             out.push(JsonLine {
@@ -176,6 +186,7 @@ fn build_lines(
             if let JsonLineKind::OpenObject { end_idx, .. } = &mut out[open_idx].kind {
                 *end_idx = close_idx;
             }
+            true
         }
         Value::Array(arr) => {
             if arr.is_empty() {
@@ -188,7 +199,7 @@ fn build_lines(
                     trailing_comma,
                     search_text,
                 });
-                return;
+                return true;
             }
             let open_idx = out.len();
             let search_text = make_search_text(key.as_deref(), "[");
@@ -205,7 +216,9 @@ fn build_lines(
             });
             let len = arr.len();
             for (i, item) in arr.iter().enumerate() {
-                build_lines(item, indent + 1, None, i + 1 < len, out);
+                if !build_lines(item, indent + 1, None, i + 1 < len, out) {
+                    return false;
+                }
             }
             let close_idx = out.len();
             out.push(JsonLine {
@@ -219,6 +232,7 @@ fn build_lines(
             if let JsonLineKind::OpenArray { end_idx, .. } = &mut out[open_idx].kind {
                 *end_idx = close_idx;
             }
+            true
         }
         Value::String(s) => {
             let quoted = serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""));
@@ -231,6 +245,7 @@ fn build_lines(
                 trailing_comma,
                 search_text,
             });
+            true
         }
         Value::Number(n) => {
             let ns = n.to_string();
@@ -243,6 +258,7 @@ fn build_lines(
                 trailing_comma,
                 search_text,
             });
+            true
         }
         Value::Bool(b) => {
             let bs = if *b { "true" } else { "false" };
@@ -255,6 +271,7 @@ fn build_lines(
                 trailing_comma,
                 search_text,
             });
+            true
         }
         Value::Null => {
             let search_text = make_search_text(key.as_deref(), "null");
@@ -266,6 +283,7 @@ fn build_lines(
                 trailing_comma,
                 search_text,
             });
+            true
         }
     }
 }

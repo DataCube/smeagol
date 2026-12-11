@@ -136,10 +136,19 @@ pub fn spawn_websocket(
                                     }));
                                 }
                                 Message::Binary(bin) => {
+                                    const MAX_BIN_PREVIEW: usize = 4096;
+                                    let preview = if bin.len() > MAX_BIN_PREVIEW {
+                                        format!(
+                                            "{}… (truncated)",
+                                            String::from_utf8_lossy(&bin[..MAX_BIN_PREVIEW])
+                                        )
+                                    } else {
+                                        String::from_utf8_lossy(&bin).to_string()
+                                    };
                                     notify(&event_tx, WsEvent::Message(WsMessage {
                                         timestamp: Utc::now(),
                                         direction: WsDirection::Received,
-                                        content: format!("[Binário: {} bytes] {}", bin.len(), String::from_utf8_lossy(&bin)),
+                                        content: format!("[Binary: {} bytes] {}", bin.len(), preview),
                                     }));
                                 }
                                 Message::Ping(payload) => {

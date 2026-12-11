@@ -8,11 +8,24 @@ pub fn evaluate_assertions(
     response: &ApiResponse,
     vars: &HashMap<String, String>,
 ) -> Vec<AssertionResult> {
-    let parsed_json: Option<Value> = serde_json::from_str(&response.body_text).ok();
+    let enabled: Vec<&Assertion> = assertions.iter().filter(|a| a.enabled).collect();
+    if enabled.is_empty() {
+        return Vec::new();
+    }
+    let needs_json = enabled.iter().any(|a| {
+        matches!(
+            a.kind,
+            AssertionKind::JsonPathExists | AssertionKind::JsonPathEquals
+        )
+    });
+    let parsed_json: Option<Value> = if needs_json {
+        serde_json::from_str(&response.body_text).ok()
+    } else {
+        None
+    };
 
-    assertions
-        .iter()
-        .filter(|a| a.enabled)
+    enabled
+        .into_iter()
         .map(|a| evaluate_one(a, response, parsed_json.as_ref(), vars))
         .collect()
 }
@@ -169,14 +182,20 @@ pub fn lookup_json_path<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
                 current = current.get(key)?;
             }
             rest = &rest[bracket_pos..];
-            while let Some(end_pos) = rest.find(']') {
+            while rest.starts_with('[') {
+                let Some(end_pos) = rest.find(']') else {
+                    return None;
+                };
+                if end_pos <= 1 {
+                    return None;
+                }
                 let idx_str = &rest[1..end_pos];
                 let idx: usize = idx_str.parse().ok()?;
                 current = current.get(idx)?;
                 rest = &rest[end_pos + 1..];
-                if !rest.starts_with('[') {
-                    break;
-                }
+            }
+            if !rest.is_empty() {
+                return None;
             }
         } else if let Ok(idx) = rest.parse::<usize>() {
             // Try array index first, fallback to object key

@@ -12,7 +12,7 @@ static COLON_PARAM_REGEX: LazyLock<Regex> =
 static BRACE_PARAM_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{([A-Za-z_][A-Za-z0-9_]*)\}").unwrap());
 
-/// Build the merged variable map following Postman precedence:
+/// Build the merged variable map following standard scope precedence:
 /// Globals < Collection variables < Active Environment variables
 pub fn build_variable_map(
     globals: &[EnvVariable],

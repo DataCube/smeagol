@@ -1,5 +1,6 @@
-use crate::models::{ApiRequest, Collection, CookieEntry, Folder, HistoryEntry};
-use crate::ui::theme::{DANGER_RED, Palette, status_color};
+use crate::i18n::tr;
+use crate::models::{ApiRequest, Collection, CookieEntry, Folder, HistoryEntry, SavedExample};
+use crate::ui::theme::{DANGER_RED, INFO_BLUE, Palette, status_color};
 use crate::ui::widgets::{badge_pill, method_pill, segmented_button, surface_card};
 use egui::{Color32, Context, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui};
 use uuid::Uuid;
@@ -10,6 +11,42 @@ pub fn collection_tree_id(id: Uuid) -> Id {
 
 pub fn folder_tree_id(id: Uuid) -> Id {
     Id::unique(("smeagol_folder_tree", id))
+}
+
+pub fn request_tree_id(id: Uuid) -> Id {
+    Id::unique(("smeagol_req_tree", id))
+}
+
+/// Expands a collection and the specified chain of nested folders in egui's persisted collapsing state.
+pub fn expand_collection_path(ctx: &Context, collection_id: Uuid, folder_ids: &[Uuid]) {
+    let mut col_state = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ctx,
+        collection_tree_id(collection_id),
+        false,
+    );
+    col_state.set_open(true);
+    col_state.store(ctx);
+
+    for &fid in folder_ids {
+        let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(
+            ctx,
+            folder_tree_id(fid),
+            false,
+        );
+        st.set_open(true);
+        st.store(ctx);
+    }
+}
+
+/// Expands a specific request node in the sidebar tree so its saved examples (`e.g.`) are visible.
+pub fn expand_request_tree(ctx: &Context, request_id: Uuid) {
+    let mut st = egui::collapsing_header::CollapsingState::load_with_default_open(
+        ctx,
+        request_tree_id(request_id),
+        false,
+    );
+    st.set_open(true);
+    st.store(ctx);
 }
 
 /// Collapses a collection and every folder/subfolder inside it in egui's persisted collapsing state.
@@ -49,6 +86,25 @@ pub enum SidebarAction {
     OpenRequest {
         collection_id: Uuid,
         request: ApiRequest,
+    },
+    OpenExample {
+        collection_id: Uuid,
+        request: ApiRequest,
+        example_id: Uuid,
+    },
+    AddBlankExample {
+        collection_id: Uuid,
+        request_id: Uuid,
+    },
+    DuplicateExample {
+        collection_id: Uuid,
+        request_id: Uuid,
+        example_id: Uuid,
+    },
+    DeleteExample {
+        collection_id: Uuid,
+        request_id: Uuid,
+        example_id: Uuid,
     },
     NewCollection(String),
     DeleteCollection(Uuid),
@@ -92,6 +148,8 @@ pub struct SidebarState {
     pub new_cookie_domain: String,
     pub new_cookie_name: String,
     pub new_cookie_value: String,
+    pub highlighted_folder_id: Option<Uuid>,
+    pub scroll_to_folder: Option<Uuid>,
 }
 
 impl Default for SidebarState {
@@ -105,10 +163,13 @@ impl Default for SidebarState {
             new_cookie_domain: "localhost".to_string(),
             new_cookie_name: String::new(),
             new_cookie_value: String::new(),
+            highlighted_folder_id: None,
+            scroll_to_folder: None,
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show_sidebar(
     ui: &mut Ui,
     state: &mut SidebarState,
@@ -116,6 +177,7 @@ pub fn show_sidebar(
     history: &[HistoryEntry],
     cookies: &[CookieEntry],
     active_request_id: Option<Uuid>,
+    active_example_id: Option<Uuid>,
     active_collection_id: Option<Uuid>,
     palette: Palette,
 ) -> Vec<SidebarAction> {
@@ -140,7 +202,7 @@ pub fn show_sidebar(
                 if segmented_button(
                     ui,
                     state.active_tab == SidebarTab::Collections,
-                    "Coleções",
+                    tr("Collections", "Coleções"),
                     seg_w,
                     palette,
                 )
@@ -149,7 +211,7 @@ pub fn show_sidebar(
                     state.active_tab = SidebarTab::Collections;
                 }
                 let hist_lbl = if history.is_empty() {
-                    "Histórico".to_string()
+                    tr("History", "Histórico").to_string()
                 } else {
                     format!("Hist. ({})", history.len())
                 };
@@ -192,6 +254,7 @@ pub fn show_sidebar(
                 state,
                 collections,
                 active_request_id,
+                active_example_id,
                 active_collection_id,
                 palette,
                 &mut actions,
@@ -208,11 +271,13 @@ pub fn show_sidebar(
     actions
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_collections_sidebar(
     ui: &mut Ui,
     state: &mut SidebarState,
     collections: &[Collection],
     active_request_id: Option<Uuid>,
+    active_example_id: Option<Uuid>,
     active_collection_id: Option<Uuid>,
     palette: Palette,
     actions: &mut Vec<SidebarAction>,
@@ -224,8 +289,11 @@ fn show_collections_sidebar(
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
             if ui
-                .button("Importar")
-                .on_hover_text("Importar OpenAPI YAML/JSON, Swagger, Postman ou cURL")
+                .button(tr("Import", "Importar"))
+                .on_hover_text(tr(
+                    "Import OpenAPI YAML/JSON, Swagger, Collection v2.1 or cURL",
+                    "Importar OpenAPI YAML/JSON, Swagger, Collection v2.1 ou cURL",
+                ))
                 .clicked()
             {
                 actions.push(SidebarAction::OpenImportModal);
@@ -236,7 +304,7 @@ fn show_collections_sidebar(
                         [22.0, 26.0],
                         egui::Button::new(RichText::new("×").color(palette.text_muted)),
                     )
-                    .on_hover_text("Limpar busca")
+                    .on_hover_text(tr("Clear search", "Limpar busca"))
                     .clicked()
             {
                 state.search.clear();
@@ -245,7 +313,7 @@ fn show_collections_sidebar(
             ui.add_sized(
                 [search_w, 26.0],
                 egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Filtrar rotas...")
+                    .hint_text(tr("Filter routes...", "Filtrar rotas..."))
                     .clip_text(true),
             );
         },
@@ -258,13 +326,13 @@ fn show_collections_sidebar(
         |ui| {
             let add_clicked = ui
                 .add_sized([28.0, 26.0], egui::Button::new(RichText::new("+").strong()))
-                .on_hover_text("Criar nova coleção")
+                .on_hover_text(tr("Create new collection", "Criar nova coleção"))
                 .clicked();
             let input_w = ui.available_width().max(60.0);
             let resp = ui.add_sized(
                 [input_w, 26.0],
                 egui::TextEdit::singleline(&mut state.new_collection_name)
-                    .hint_text("Nova coleção...")
+                    .hint_text(tr("New collection...", "Nova coleção..."))
                     .clip_text(true),
             );
             let pressed_enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -292,15 +360,18 @@ fn show_collections_sidebar(
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new("Sem coleções")
+                        RichText::new(tr("No collections", "Sem coleções"))
                             .strong()
                             .color(palette.text_secondary),
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("Crie uma coleção acima ou importe um arquivo OpenAPI.")
-                            .size(11.5)
-                            .color(palette.text_muted),
+                        RichText::new(tr(
+                            "Create a collection above or import an OpenAPI file.",
+                            "Crie uma coleção acima ou importe um arquivo OpenAPI.",
+                        ))
+                        .size(11.5)
+                        .color(palette.text_muted),
                     );
                 });
                 return;
@@ -352,9 +423,10 @@ fn show_collections_sidebar(
                         );
                         let resp = ui
                             .selectable_label(is_col_selected, name_text)
-                            .on_hover_text(
+                            .on_hover_text(tr(
+                                "Click to expand and configure collection · Right-click for options",
                                 "Clique para expandir e configurar a coleção · Botão direito para opções",
-                            );
+                            ));
 
                         if resp.clicked() {
                             actions.push(SidebarAction::EditCollectionSettings(col.id));
@@ -362,31 +434,43 @@ fn show_collections_sidebar(
                         }
 
                         resp.context_menu(|ui| {
-                            if ui.button("+ Nova Requisição").clicked() {
+                            if ui.button(tr("+ New Request", "+ Nova Requisição")).clicked() {
                                 actions.push(SidebarAction::NewRequestInCollection(col.id));
                                 force_open = true;
                                 ui.close();
                             }
-                            if ui.button("+ Nova Pasta").clicked() {
+                            if ui.button(tr("+ New Folder", "+ Nova Pasta")).clicked() {
                                 state.adding_folder_for = Some(col.id);
                                 state.new_folder_name.clear();
                                 force_open = true;
                                 ui.close();
                             }
                             if ui
-                                .button("Configurar Coleção (Auth / Headers / Vars)")
+                                .button(tr(
+                                    "Configure Collection (Auth / Headers / Vars)",
+                                    "Configurar Coleção (Auth / Headers / Vars)",
+                                ))
                                 .clicked()
                             {
                                 actions.push(SidebarAction::EditCollectionSettings(col.id));
                                 ui.close();
                             }
-                            if ui.button("Exportar (OpenAPI / YAML / JSON)").clicked() {
+                            if ui
+                                .button(tr(
+                                    "Export (OpenAPI / YAML / JSON)",
+                                    "Exportar (OpenAPI / YAML / JSON)",
+                                ))
+                                .clicked()
+                            {
                                 actions.push(SidebarAction::ExportCollection(col.id));
                                 ui.close();
                             }
                             ui.separator();
                             if ui
-                                .button(RichText::new("Excluir Coleção").color(DANGER_RED))
+                                .button(
+                                    RichText::new(tr("Delete Collection", "Excluir Coleção"))
+                                        .color(DANGER_RED),
+                                )
                                 .clicked()
                             {
                                 actions.push(SidebarAction::DeleteCollection(col.id));
@@ -421,7 +505,7 @@ fn show_collections_sidebar(
                         ui.horizontal(|ui| {
                             ui.add(
                                 egui::TextEdit::singleline(&mut state.new_folder_name)
-                                    .hint_text("Nome da pasta...")
+                                    .hint_text(tr("Folder name...", "Nome da pasta..."))
                                     .desired_width(120.0),
                             );
                             if ui.small_button("OK").clicked()
@@ -443,11 +527,13 @@ fn show_collections_sidebar(
                     for folder in &col.folders {
                         render_folder(
                             ui,
+                            state,
                             col.id,
                             folder,
                             child_filter,
                             is_searching,
                             active_request_id,
+                            active_example_id,
                             palette,
                             actions,
                         );
@@ -459,7 +545,10 @@ fn show_collections_sidebar(
                                 ui,
                                 col.id,
                                 req,
+                                child_filter,
+                                is_searching,
                                 active_request_id,
+                                active_example_id,
                                 palette,
                                 actions,
                             );
@@ -472,13 +561,16 @@ fn show_collections_sidebar(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_folder(
     ui: &mut Ui,
+    state: &mut SidebarState,
     collection_id: Uuid,
     folder: &Folder,
     filter: &str,
     auto_expand: bool,
     active_request_id: Option<Uuid>,
+    active_example_id: Option<Uuid>,
     palette: Palette,
     actions: &mut Vec<SidebarAction>,
 ) {
@@ -505,59 +597,87 @@ fn render_folder(
         folder_tree_id(folder.id)
     };
     let total_reqs = folder.total_request_count();
+    let is_highlighted = state.highlighted_folder_id == Some(folder.id);
+    let should_scroll = state.scroll_to_folder == Some(folder.id);
     let mut should_toggle = false;
     let mut force_open = false;
 
     let mut header =
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, auto_expand)
             .show_header(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let resp = ui
-                        .selectable_label(
-                            false,
-                            RichText::new(&folder.name)
-                                .size(12.0)
-                                .strong()
-                                .color(palette.text_secondary),
-                        )
-                        .on_hover_text("Clique para expandir/recolher · Botão direito para opções");
+                let row_frame = Frame::new()
+                    .fill(if is_highlighted {
+                        palette.row_selected_bg
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .corner_radius(CornerRadius::same(4))
+                    .inner_margin(Margin::symmetric(3, 1));
+                row_frame.show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let resp = ui
+                            .selectable_label(
+                                false,
+                                RichText::new(&folder.name)
+                                    .size(12.0)
+                                    .strong()
+                                    .color(if is_highlighted {
+                                        palette.text_primary
+                                    } else {
+                                        palette.text_secondary
+                                    }),
+                            )
+                            .on_hover_text(tr(
+                                "Click to expand/collapse · Right-click for options",
+                                "Clique para expandir/recolher · Botão direito para opções",
+                            ));
 
-                    if resp.clicked() {
-                        should_toggle = true;
-                    }
-
-                    resp.context_menu(|ui| {
-                        if ui.button("+ Nova Requisição").clicked() {
-                            actions.push(SidebarAction::NewRequestInFolder {
-                                collection_id,
-                                folder_id: folder.id,
-                            });
-                            force_open = true;
-                            ui.close();
+                        if should_scroll {
+                            resp.scroll_to_me(Some(egui::Align::Center));
+                            state.scroll_to_folder = None;
                         }
-                        ui.separator();
-                        if ui
-                            .button(RichText::new("Excluir Pasta").color(DANGER_RED))
-                            .clicked()
-                        {
-                            actions.push(SidebarAction::DeleteFolder {
-                                collection_id,
-                                folder_id: folder.id,
+
+                        if resp.clicked() {
+                            should_toggle = true;
+                            state.highlighted_folder_id = Some(folder.id);
+                        }
+
+                        resp.context_menu(|ui| {
+                            if ui.button(tr("+ New Request", "+ Nova Requisição")).clicked() {
+                                actions.push(SidebarAction::NewRequestInFolder {
+                                    collection_id,
+                                    folder_id: folder.id,
+                                });
+                                force_open = true;
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui
+                                .button(
+                                    RichText::new(tr("Delete Folder", "Excluir Pasta"))
+                                        .color(DANGER_RED),
+                                )
+                                .clicked()
+                            {
+                                actions.push(SidebarAction::DeleteFolder {
+                                    collection_id,
+                                    folder_id: folder.id,
+                                });
+                                ui.close();
+                            }
+                        });
+
+                        if total_reqs > 0 {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(
+                                    RichText::new(total_reqs.to_string())
+                                        .size(10.0)
+                                        .monospace()
+                                        .color(palette.text_muted),
+                                );
                             });
-                            ui.close();
                         }
                     });
-
-                    if total_reqs > 0 {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(total_reqs.to_string())
-                                    .size(10.0)
-                                    .monospace()
-                                    .color(palette.text_muted),
-                            );
-                        });
-                    }
                 });
             });
 
@@ -571,33 +691,95 @@ fn render_folder(
         for sub in &folder.folders {
             render_folder(
                 ui,
+                state,
                 collection_id,
                 sub,
                 child_filter,
                 auto_expand,
                 active_request_id,
+                active_example_id,
                 palette,
                 actions,
             );
         }
         for req in &folder.requests {
             if request_matches(req, child_filter) {
-                render_request_row(ui, collection_id, req, active_request_id, palette, actions);
+                render_request_row(
+                    ui,
+                    collection_id,
+                    req,
+                    child_filter,
+                    auto_expand,
+                    active_request_id,
+                    active_example_id,
+                    palette,
+                    actions,
+                );
             }
         }
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_request_row(
     ui: &mut Ui,
     collection_id: Uuid,
     req: &ApiRequest,
+    filter: &str,
+    auto_expand: bool,
     active_request_id: Option<Uuid>,
+    active_example_id: Option<Uuid>,
     palette: Palette,
     actions: &mut Vec<SidebarAction>,
 ) {
-    let is_selected = active_request_id == Some(req.id);
+    let is_selected = active_request_id == Some(req.id) && active_example_id.is_none();
 
+    if req.examples.is_empty() {
+        render_request_row_inner(ui, collection_id, req, is_selected, palette, actions);
+        return;
+    }
+
+    let id = if auto_expand {
+        Id::unique(("smeagol_search_req", req.id))
+    } else {
+        request_tree_id(req.id)
+    };
+
+    // Collapsed by default (`> POST ...`), expands on click or during search
+    let mut header =
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, auto_expand)
+            .show_header(ui, |ui| {
+                render_request_row_inner(ui, collection_id, req, is_selected, palette, actions);
+            });
+
+    if auto_expand {
+        header.set_open(true);
+    }
+
+    let req_self_matches = filter.is_empty()
+        || req.name.to_lowercase().contains(filter)
+        || req.url.to_lowercase().contains(filter)
+        || req.method.as_str().to_lowercase().contains(filter);
+
+    header.body(|ui| {
+        for ex in &req.examples {
+            if req_self_matches || ex.name.to_lowercase().contains(filter) {
+                let is_ex_selected =
+                    active_request_id == Some(req.id) && active_example_id == Some(ex.id);
+                render_example_row(ui, collection_id, req, ex, is_ex_selected, palette, actions);
+            }
+        }
+    });
+}
+
+fn render_request_row_inner(
+    ui: &mut Ui,
+    collection_id: Uuid,
+    req: &ApiRequest,
+    is_selected: bool,
+    palette: Palette,
+    actions: &mut Vec<SidebarAction>,
+) {
     let frame = Frame::new()
         .fill(if is_selected {
             palette.row_selected_bg
@@ -632,7 +814,21 @@ fn render_request_row(
             }
 
             resp.context_menu(|ui| {
-                if ui.button("Duplicar").clicked() {
+                if ui
+                    .button(tr(
+                        "+ Add Example (Response)",
+                        "+ Adicionar Exemplo (Response)",
+                    ))
+                    .clicked()
+                {
+                    actions.push(SidebarAction::AddBlankExample {
+                        collection_id,
+                        request_id: req.id,
+                    });
+                    ui.close();
+                }
+                ui.separator();
+                if ui.button(tr("Duplicate", "Duplicar")).clicked() {
                     actions.push(SidebarAction::DuplicateRequest {
                         collection_id,
                         request_id: req.id,
@@ -640,12 +836,91 @@ fn render_request_row(
                     ui.close();
                 }
                 if ui
-                    .button(RichText::new("Excluir").color(DANGER_RED))
+                    .button(RichText::new(tr("Delete", "Excluir")).color(DANGER_RED))
                     .clicked()
                 {
                     actions.push(SidebarAction::DeleteRequest {
                         collection_id,
                         request_id: req.id,
+                    });
+                    ui.close();
+                }
+            });
+        });
+    });
+}
+
+fn render_example_row(
+    ui: &mut Ui,
+    collection_id: Uuid,
+    req: &ApiRequest,
+    ex: &SavedExample,
+    is_selected: bool,
+    palette: Palette,
+    actions: &mut Vec<SidebarAction>,
+) {
+    let frame = Frame::new()
+        .fill(if is_selected {
+            palette.row_selected_bg
+        } else {
+            Color32::TRANSPARENT
+        })
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(4, 2));
+
+    frame.show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            let badge_color = ex.status_code.map(status_color).unwrap_or(INFO_BLUE);
+            badge_pill(ui, "e.g.", badge_color, palette.dark, 30.0);
+
+            let label_color = if is_selected {
+                palette.text_primary
+            } else {
+                palette.text_muted
+            };
+            let ex_prefix = tr("Saved example", "Exemplo salvo");
+            let hover = if let Some(code) = ex.status_code {
+                if ex.status_text.is_empty() {
+                    format!("{ex_prefix} ({code}): {}", ex.name)
+                } else {
+                    format!("{ex_prefix} ({code} {}): {}", ex.status_text, ex.name)
+                }
+            } else {
+                format!("{ex_prefix}: {}", ex.name)
+            };
+            let resp = ui
+                .selectable_label(
+                    false,
+                    RichText::new(&ex.name).size(11.5).color(label_color),
+                )
+                .on_hover_text(hover);
+
+            if resp.clicked() {
+                actions.push(SidebarAction::OpenExample {
+                    collection_id,
+                    request: req.clone(),
+                    example_id: ex.id,
+                });
+            }
+
+            resp.context_menu(|ui| {
+                if ui.button(tr("Duplicate", "Duplicar")).clicked() {
+                    actions.push(SidebarAction::DuplicateExample {
+                        collection_id,
+                        request_id: req.id,
+                        example_id: ex.id,
+                    });
+                    ui.close();
+                }
+                if ui
+                    .button(RichText::new(tr("Delete", "Excluir")).color(DANGER_RED))
+                    .clicked()
+                {
+                    actions.push(SidebarAction::DeleteExample {
+                        collection_id,
+                        request_id: req.id,
+                        example_id: ex.id,
                     });
                     ui.close();
                 }
@@ -669,6 +944,10 @@ fn request_matches(req: &ApiRequest, filter: &str) -> bool {
         || req.name.to_lowercase().contains(filter)
         || req.url.to_lowercase().contains(filter)
         || req.method.as_str().to_lowercase().contains(filter)
+        || req
+            .examples
+            .iter()
+            .any(|ex| ex.name.to_lowercase().contains(filter))
 }
 
 fn show_history_sidebar(
@@ -683,14 +962,14 @@ fn show_history_sidebar(
         egui::vec2(row_w, 28.0),
         egui::Layout::right_to_left(egui::Align::Center),
         |ui| {
-            if ui.button("Limpar").clicked() {
+            if ui.button(tr("Clear", "Limpar")).clicked() {
                 actions.push(SidebarAction::ClearHistory);
             }
             let w = ui.available_width().max(60.0);
             ui.add_sized(
                 [w, 26.0],
                 egui::TextEdit::singleline(&mut state.search)
-                    .hint_text("Filtrar histórico...")
+                    .hint_text(tr("Filter history...", "Filtrar histórico..."))
                     .clip_text(true),
             );
         },
@@ -707,14 +986,17 @@ fn show_history_sidebar(
                 ui.add_space(16.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new("Histórico vazio")
+                        RichText::new(tr("History is empty", "Histórico vazio"))
                             .strong()
                             .color(palette.text_secondary),
                     );
                     ui.label(
-                        RichText::new("As requisições executadas aparecem aqui.")
-                            .size(11.5)
-                            .color(palette.text_muted),
+                        RichText::new(tr(
+                            "Executed requests will appear here.",
+                            "As requisições executadas aparecem aqui.",
+                        ))
+                        .size(11.5)
+                        .color(palette.text_muted),
                     );
                 });
                 return;
@@ -741,7 +1023,13 @@ fn show_history_sidebar(
                                     34.0,
                                 );
                             } else if entry.error.is_some() {
-                                badge_pill(ui, "ERRO", DANGER_RED, palette.dark, 38.0);
+                                badge_pill(
+                                    ui,
+                                    tr("ERROR", "ERRO"),
+                                    DANGER_RED,
+                                    palette.dark,
+                                    38.0,
+                                );
                             }
                             if let Some(ms) = entry.duration_ms {
                                 ui.label(
@@ -797,9 +1085,13 @@ fn show_cookies_sidebar(
     actions: &mut Vec<SidebarAction>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Cookie Jar Local").strong().size(12.5));
+        ui.label(
+            RichText::new(tr("Local Cookie Jar", "Cookie Jar Local"))
+                .strong()
+                .size(12.5),
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Limpar").clicked() {
+            if ui.small_button(tr("Clear", "Limpar")).clicked() {
                 actions.push(SidebarAction::ClearCookies);
             }
         });
@@ -810,7 +1102,7 @@ fn show_cookies_sidebar(
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.label(
-                RichText::new("Adicionar Cookie")
+                RichText::new(tr("Add Cookie", "Adicionar Cookie"))
                     .size(11.5)
                     .strong()
                     .color(palette.text_secondary),
@@ -819,24 +1111,24 @@ fn show_cookies_sidebar(
             let field_w = ui.available_width().max(80.0);
             ui.add(
                 egui::TextEdit::singleline(&mut state.new_cookie_domain)
-                    .hint_text("Domínio (ex: localhost)")
+                    .hint_text(tr("Domain (e.g. localhost)", "Domínio (ex: localhost)"))
                     .desired_width(field_w)
                     .clip_text(true),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut state.new_cookie_name)
-                    .hint_text("Nome do cookie")
+                    .hint_text(tr("Cookie name", "Nome do cookie"))
                     .desired_width(field_w)
                     .clip_text(true),
             );
             ui.add(
                 egui::TextEdit::singleline(&mut state.new_cookie_value)
-                    .hint_text("Valor")
+                    .hint_text(tr("Value", "Valor"))
                     .desired_width(field_w)
                     .clip_text(true),
             );
             ui.add_space(2.0);
-            if ui.button("+ Adicionar Cookie").clicked()
+            if ui.button(tr("+ Add Cookie", "+ Adicionar Cookie")).clicked()
                 && !state.new_cookie_domain.trim().is_empty()
                 && !state.new_cookie_name.trim().is_empty()
             {
@@ -863,7 +1155,7 @@ fn show_cookies_sidebar(
                 ui.vertical_centered(|ui| {
                     ui.add_space(10.0);
                     ui.label(
-                        RichText::new("Nenhum cookie armazenado.")
+                        RichText::new(tr("No cookies stored.", "Nenhum cookie armazenado."))
                             .size(11.5)
                             .color(palette.text_muted),
                     );

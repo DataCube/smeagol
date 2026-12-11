@@ -10,6 +10,6 @@ Exec=smeagol
 Icon=smeagol
 Terminal=false
 Categories=Development;WebDevelopment;
-Keywords=api;rest;http;postman;openapi;yaml;json;graphql;websocket;
+Keywords=api;rest;http;client;openapi;yaml;json;graphql;websocket;
 StartupNotify=true
 StartupWMClass=smeagol

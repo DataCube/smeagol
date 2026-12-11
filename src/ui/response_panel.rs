@@ -1,10 +1,11 @@
+use crate::i18n::{is_pt, tr};
 use crate::json_viewer::{JsonLine, JsonLineKind, JsonScalarKind, JsonTreeDoc};
-use crate::models::ApiResponse;
+use crate::models::{ApiResponse, SavedExample};
 use crate::syntax::format_bytes;
-use crate::ui::theme::{DANGER_RED, Palette, SUCCESS_GREEN, status_color};
+use crate::ui::theme::{DANGER_RED, INFO_BLUE, Palette, SUCCESS_GREEN, status_color, tint_bg};
 use crate::ui::widgets::{
-    badge_pill, code_frame, empty_state, icon_copy_button, icon_save_button, metric_chip,
-    segmented_button, surface_card, underline_tab,
+    badge_pill, code_frame, empty_state, icon_copy_compact_button, icon_save_compact_button,
+    metric_chip, segmented_button, surface_card, underline_tab,
 };
 use egui::text::LayoutJob;
 use egui::{
@@ -12,6 +13,7 @@ use egui::{
     TextFormat, Ui, pos2, vec2,
 };
 use std::collections::HashSet;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResponseSubTab {
@@ -21,6 +23,15 @@ pub enum ResponseSubTab {
     Tests,
 }
 
+pub enum ResponsePanelAction {
+    None,
+    Toast(String),
+    SelectExample(Uuid),
+    CloseExamplePreview,
+    SaveAsExample,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn show_response_panel(
     ui: &mut Ui,
     response: Option<&ApiResponse>,
@@ -31,9 +42,11 @@ pub fn show_response_panel(
     sub_tab: &mut ResponseSubTab,
     pretty_mode: &mut bool,
     search_query: &mut String,
+    saved_examples: &[SavedExample],
+    viewing_example: Option<(Uuid, &str)>,
     palette: Palette,
-) -> Option<String> {
-    let mut toast: Option<String> = None;
+) -> ResponsePanelAction {
+    let mut action = ResponsePanelAction::None;
 
     if is_loading {
         let avail = ui.available_size();
@@ -43,13 +56,13 @@ pub fn show_response_panel(
             ui.add(egui::Spinner::new().size(24.0));
             ui.add_space(10.0);
             ui.label(
-                RichText::new("Enviando requisição...")
+                RichText::new(tr("Sending request...", "Enviando requisição..."))
                     .strong()
                     .size(13.5)
                     .color(palette.text_secondary),
             );
         });
-        return None;
+        return ResponsePanelAction::None;
     }
 
     if let Some(err) = last_error {
@@ -63,7 +76,7 @@ pub fn show_response_panel(
             .inner_margin(Margin::same(12))
             .show(ui, |ui| {
                 ui.label(
-                    RichText::new("Erro na Requisição")
+                    RichText::new(tr("Request Error", "Erro na Requisição"))
                         .color(DANGER_RED)
                         .strong()
                         .size(14.0),
@@ -76,62 +89,234 @@ pub fn show_response_panel(
                         .color(palette.text_primary),
                 );
             });
-        return None;
+        return ResponsePanelAction::None;
     }
 
     let Some(resp) = response else {
-        empty_state(
-            ui,
-            palette,
-            "Pronto para enviar",
-            "Clique em 'Enviar' ou pressione Ctrl+Enter para executar a requisição.",
-        );
-        return None;
+        if saved_examples.is_empty() {
+            empty_state(
+                ui,
+                palette,
+                tr("Ready to send", "Pronto para enviar"),
+                tr(
+                    "Click 'Send' or press Ctrl+Enter to execute the request.",
+                    "Clique em 'Enviar' ou pressione Ctrl+Enter para executar a requisição.",
+                ),
+            );
+            return ResponsePanelAction::None;
+        }
+
+        ui.add_space(8.0);
+        surface_card(palette).show(ui, |ui| {
+            ui.label(
+                RichText::new(tr("Ready to send", "Pronto para enviar"))
+                    .strong()
+                    .size(13.0)
+                    .color(palette.text_primary),
+            );
+            ui.label(
+                RichText::new(tr(
+                    "Click 'Send' (Ctrl+Enter) or select a saved example below to preview its output:",
+                    "Clique em 'Enviar' (Ctrl+Enter) ou selecione um exemplo salvo abaixo para visualizar o output:",
+                ))
+                .size(11.5)
+                .color(palette.text_muted),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!(
+                    "{} ({})",
+                    tr("Saved examples", "Exemplos salvos"),
+                    saved_examples.len()
+                ))
+                .strong()
+                .size(12.0)
+                .color(palette.text_secondary),
+            );
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical()
+                .id_salt("empty_state_examples_scroll")
+                .max_height((ui.available_height() - 12.0).max(120.0))
+                .show(ui, |ui| {
+                    for ex in saved_examples {
+                        Frame::new()
+                            .fill(palette.code_bg)
+                            .stroke(Stroke::new(1.0, palette.border))
+                            .corner_radius(CornerRadius::same(6))
+                            .inner_margin(Margin::symmetric(8, 5))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    let (badge_txt, badge_col) = match ex.status_code {
+                                        Some(code) => (code.to_string(), status_color(code)),
+                                        None => ("EX".to_string(), INFO_BLUE),
+                                    };
+                                    badge_pill(ui, &badge_txt, badge_col, palette.dark, 36.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(&ex.name)
+                                                    .size(12.0)
+                                                    .color(palette.text_primary),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_text(tr(
+                                            "Preview this example response",
+                                            "Visualizar esta resposta de exemplo",
+                                        ))
+                                        .clicked()
+                                    {
+                                        action = ResponsePanelAction::SelectExample(ex.id);
+                                    }
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                });
+        });
+        return action;
     };
 
-    // Telemetry header bar: Status pill | Metric chips | Icon actions (strictly single-row)
+    // Banner when previewing a saved example response from the collection
+    if let Some((active_ex_id, ex_name)) = viewing_example {
+        Frame::new()
+            .fill(tint_bg(INFO_BLUE, palette.dark))
+            .stroke(Stroke::new(
+                1.0,
+                Color32::from_rgba_unmultiplied(INFO_BLUE.r(), INFO_BLUE.g(), INFO_BLUE.b(), 100),
+            ))
+            .corner_radius(CornerRadius::same(6))
+            .inner_margin(Margin::symmetric(8, 5))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    badge_pill(
+                        ui,
+                        tr("EXAMPLE", "EXEMPLO"),
+                        INFO_BLUE,
+                        palette.dark,
+                        56.0,
+                    );
+                    if saved_examples.len() > 1 {
+                        let mut picked = active_ex_id;
+                        egui::ComboBox::from_id_salt("resp_panel_example_switch")
+                            .width((ui.available_width() - 95.0).clamp(120.0, 320.0))
+                            .selected_text(ex_name)
+                            .show_ui(ui, |ui| {
+                                for ex in saved_examples {
+                                    let label = match ex.status_code {
+                                        Some(c) => format!("[{c}] {}", ex.name),
+                                        None => ex.name.clone(),
+                                    };
+                                    if ui.selectable_value(&mut picked, ex.id, label).changed() {
+                                        action = ResponsePanelAction::SelectExample(ex.id);
+                                    }
+                                }
+                            });
+                    } else {
+                        ui.label(
+                            RichText::new(ex_name)
+                                .strong()
+                                .size(12.0)
+                                .color(palette.text_primary),
+                        );
+                    }
+
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .small_button(tr("Close", "Fechar"))
+                            .on_hover_text(tr(
+                                "Close saved example preview",
+                                "Fechar pré-visualização do exemplo salvo",
+                            ))
+                            .clicked()
+                        {
+                            action = ResponsePanelAction::CloseExamplePreview;
+                        }
+                    });
+                });
+            });
+        ui.add_space(6.0);
+    }
+
+    // Slim single-row telemetry bar: compact inline Status + Tempo + Tam. + Proto + compact actions
     let panel_w = ui.available_width();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
+        ui.spacing_mut().interact_size.y = 20.0;
+
         let status_label = if resp.status_text.is_empty() {
             resp.status.to_string()
         } else {
             format!("{} {}", resp.status, resp.status_text)
         };
-        badge_pill(
+        if resp.status > 0 {
+            let s_col = status_color(resp.status);
+            let (dot_rect, _) = ui.allocate_exact_size(vec2(7.0, 14.0), Sense::hover());
+            if ui.is_rect_visible(dot_rect) {
+                ui.painter().circle_filled(dot_rect.center(), 3.0, s_col);
+            }
+            ui.label(
+                RichText::new(&status_label)
+                    .size(11.5)
+                    .strong()
+                    .monospace()
+                    .color(s_col),
+            );
+            ui.label(RichText::new("·").size(11.0).color(palette.text_muted));
+        }
+        if viewing_example.is_none() {
+            metric_chip(
+                ui,
+                tr("Time", "Tempo"),
+                &format!("{} ms", resp.duration_ms),
+                palette,
+            );
+            ui.label(RichText::new("·").size(11.0).color(palette.text_muted));
+        }
+        metric_chip(
             ui,
-            &status_label,
-            status_color(resp.status),
-            palette.dark,
-            52.0,
+            tr("Size", "Tam."),
+            &format_bytes(resp.size_bytes),
+            palette,
         );
-        metric_chip(ui, "Tempo", &format!("{} ms", resp.duration_ms), palette);
-        metric_chip(ui, "Tam.", &format_bytes(resp.size_bytes), palette);
-        if panel_w > 460.0 {
+        if viewing_example.is_none() && panel_w > 460.0 {
+            ui.label(RichText::new("·").size(11.0).color(palette.text_muted));
             metric_chip(ui, "Proto", &resp.http_version, palette);
         }
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_save_button(ui, palette)
-                .on_hover_text("Salvar corpo da resposta em arquivo")
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if icon_save_compact_button(ui, palette)
+                .on_hover_text(tr(
+                    "Save response body to file",
+                    "Salvar corpo da resposta em arquivo",
+                ))
                 .clicked()
             {
                 if let Some(path) = rfd::FileDialog::new()
-                    .set_file_name("resposta.json")
+                    .set_file_name(tr("response.json", "resposta.json"))
                     .save_file()
                 {
                     match std::fs::write(&path, &resp.body_bytes) {
                         Ok(_) => {
-                            toast = Some(format!("Resposta salva em {}", path.display()));
+                            action = ResponsePanelAction::Toast(if is_pt() {
+                                format!("Resposta salva em {}", path.display())
+                            } else {
+                                format!("Response saved to {}", path.display())
+                            });
                         }
                         Err(e) => {
-                            toast = Some(format!("Erro ao salvar resposta: {e}"));
+                            action = ResponsePanelAction::Toast(if is_pt() {
+                                format!("Erro ao salvar resposta: {e}")
+                            } else {
+                                format!("Error saving response: {e}")
+                            });
                         }
                     }
                 }
             }
-            if icon_copy_button(ui, palette)
-                .on_hover_text("Copiar corpo da resposta")
+            if icon_copy_compact_button(ui, palette)
+                .on_hover_text(tr("Copy response body", "Copiar corpo da resposta"))
                 .clicked()
             {
                 let text_to_copy = if *pretty_mode {
@@ -141,12 +326,29 @@ pub fn show_response_panel(
                     resp.body_text.clone()
                 };
                 ui.ctx().copy_text(text_to_copy);
-                toast = Some("Corpo da resposta copiado!".to_string());
+                action = ResponsePanelAction::Toast(
+                    tr("Response body copied!", "Corpo da resposta copiado!").to_string(),
+                );
+            }
+            if viewing_example.is_none()
+                && ui
+                    .small_button(
+                        RichText::new(tr("+ Save Example", "+ Salvar Exemplo"))
+                            .size(11.0)
+                            .strong(),
+                    )
+                    .on_hover_text(tr(
+                        "Add Response — save this response as an example (e.g.) under the request in the collection",
+                        "Add Response — salvar esta resposta como exemplo (e.g.) abaixo da requisição na coleção",
+                    ))
+                    .clicked()
+            {
+                action = ResponsePanelAction::SaveAsExample;
             }
         });
     });
 
-    ui.add_space(4.0);
+    ui.add_space(1.0);
 
     // Sub-tabs row (strictly single-row; never puts right_to_left inside horizontal_wrapped!)
     let passed = resp.assertion_results.iter().filter(|r| r.passed).count();
@@ -158,7 +360,7 @@ pub fn show_response_panel(
         if underline_tab(
             ui,
             *sub_tab == ResponseSubTab::Body,
-            "Corpo",
+            tr("Body", "Corpo"),
             None,
             false,
             palette,
@@ -192,9 +394,9 @@ pub fn show_response_panel(
             *sub_tab = ResponseSubTab::Cookies;
         }
         let test_label = if total_tests > 0 {
-            format!("Testes {passed}/{total_tests}")
+            format!("{} {passed}/{total_tests}", tr("Tests", "Testes"))
         } else {
-            "Testes".to_string()
+            tr("Tests", "Testes").to_string()
         };
         if underline_tab(
             ui,
@@ -250,15 +452,18 @@ pub fn show_response_panel(
             if *pretty_mode {
                 if let Some(doc) = json_doc {
                     if ui
-                        .small_button("Expandir")
-                        .on_hover_text("Expandir todo o JSON")
+                        .small_button(tr("Expand", "Expandir"))
+                        .on_hover_text(tr("Expand all JSON", "Expandir todo o JSON"))
                         .clicked()
                     {
                         collapsed_lines.clear();
                     }
                     if ui
-                        .small_button("Recolher")
-                        .on_hover_text("Recolher objetos e arrays JSON")
+                        .small_button(tr("Collapse", "Recolher"))
+                        .on_hover_text(tr(
+                            "Collapse JSON objects and arrays",
+                            "Recolher objetos e arrays JSON",
+                        ))
                         .clicked()
                     {
                         doc.collapse_nested(collapsed_lines);
@@ -269,7 +474,7 @@ pub fn show_response_panel(
             let filter_w = ui.available_width().clamp(80.0, 180.0);
             ui.add(
                 egui::TextEdit::singleline(search_query)
-                    .hint_text("Filtrar linhas...")
+                    .hint_text(tr("Filter lines...", "Filtrar linhas..."))
                     .desired_width(filter_w)
                     .clip_text(true),
             );
@@ -301,7 +506,7 @@ pub fn show_response_panel(
         }
     }
 
-    toast
+    action
 }
 
 fn show_body_toolbar_controls(
@@ -314,7 +519,7 @@ fn show_body_toolbar_controls(
 ) {
     ui.add(
         egui::TextEdit::singleline(search_query)
-            .hint_text("Filtrar linhas...")
+            .hint_text(tr("Filter lines...", "Filtrar linhas..."))
             .desired_width(140.0)
             .clip_text(true),
     );
@@ -339,15 +544,18 @@ fn show_body_toolbar_controls(
     if *pretty_mode {
         if let Some(doc) = json_doc {
             if ui
-                .small_button("Recolher")
-                .on_hover_text("Recolher objetos e arrays JSON")
+                .small_button(tr("Collapse", "Recolher"))
+                .on_hover_text(tr(
+                    "Collapse JSON objects and arrays",
+                    "Recolher objetos e arrays JSON",
+                ))
                 .clicked()
             {
                 doc.collapse_nested(collapsed_lines);
             }
             if ui
-                .small_button("Expandir")
-                .on_hover_text("Expandir todo o JSON")
+                .small_button(tr("Expand", "Expandir"))
+                .on_hover_text(tr("Expand all JSON", "Expandir todo o JSON"))
                 .clicked()
             {
                 collapsed_lines.clear();
@@ -387,7 +595,7 @@ impl JsonColors {
 }
 
 /// Interactive foldable JSON viewer with true line numbers and virtualized row rendering.
-fn show_foldable_json_body(
+pub(crate) fn show_foldable_json_body(
     ui: &mut Ui,
     doc: &JsonTreeDoc,
     collapsed_lines: &mut HashSet<usize>,
@@ -406,7 +614,7 @@ fn show_foldable_json_body(
     code_frame(palette).show(ui, |ui| {
         if visible.is_empty() {
             ui.label(
-                RichText::new("(Nenhuma linha encontrada)")
+                RichText::new(tr("(No matching lines)", "(Nenhuma linha encontrada)"))
                     .monospace()
                     .color(palette.text_muted),
             );
@@ -499,9 +707,11 @@ fn show_foldable_json_body(
                                     "{",
                                     "}",
                                     if child_count == 1 {
-                                        " 1 chave ".to_string()
-                                    } else {
+                                        tr(" 1 key ", " 1 chave ").to_string()
+                                    } else if is_pt() {
                                         format!(" {child_count} chaves ")
+                                    } else {
+                                        format!(" {child_count} keys ")
                                     },
                                     doc.lines
                                         .get(end_idx)
@@ -516,8 +726,10 @@ fn show_foldable_json_body(
                                     "]",
                                     if child_count == 1 {
                                         " 1 item ".to_string()
-                                    } else {
+                                    } else if is_pt() {
                                         format!(" {child_count} itens ")
+                                    } else {
+                                        format!(" {child_count} items ")
                                     },
                                     doc.lines
                                         .get(end_idx)
@@ -570,7 +782,7 @@ fn show_foldable_json_body(
                             .corner_radius(CornerRadius::same(4));
                             if ui
                                 .add(summary_btn)
-                                .on_hover_text("Clique para expandir")
+                                .on_hover_text(tr("Click to expand", "Clique para expandir"))
                                 .clicked()
                             {
                                 toggle_idx = Some(line_idx);
@@ -671,7 +883,7 @@ fn build_expanded_line_job(line: &JsonLine, colors: &JsonColors, font_size: f32)
 }
 
 /// Line-numbered viewer for Raw mode or non-JSON responses (XML, HTML, plain text).
-fn show_numbered_text_body(
+pub(crate) fn show_numbered_text_body(
     ui: &mut Ui,
     body_text: &str,
     search_query: &str,
@@ -694,9 +906,9 @@ fn show_numbered_text_body(
         if numbered_lines.is_empty() {
             ui.label(
                 RichText::new(if body_text.is_empty() {
-                    "(Corpo vazio)"
+                    tr("(Empty body)", "(Corpo vazio)")
                 } else {
-                    "(Nenhuma linha encontrada)"
+                    tr("(No matching lines)", "(Nenhuma linha encontrada)")
                 })
                 .monospace()
                 .color(palette.text_muted),
@@ -773,7 +985,7 @@ fn show_response_headers(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
                                 .color(palette.text_muted),
                         );
                         ui.label(
-                            RichText::new("VALOR")
+                            RichText::new(tr("VALUE", "VALOR"))
                                 .size(10.5)
                                 .strong()
                                 .color(palette.text_muted),
@@ -811,8 +1023,11 @@ fn show_response_cookies(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
         empty_state(
             ui,
             palette,
-            "Sem cookies",
-            "Nenhum header Set-Cookie foi retornado nesta resposta.",
+            tr("No cookies", "Sem cookies"),
+            tr(
+                "No Set-Cookie header was returned in this response.",
+                "Nenhum header Set-Cookie foi retornado nesta resposta.",
+            ),
         );
         return;
     }
@@ -825,7 +1040,13 @@ fn show_response_cookies(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
                     .num_columns(5)
                     .spacing([12.0, 5.0])
                     .show(ui, |ui| {
-                        for h in ["NOME", "VALOR", "DOMÍNIO", "PATH", "FLAGS"] {
+                        for h in [
+                            tr("NAME", "NOME"),
+                            tr("VALUE", "VALOR"),
+                            tr("DOMAIN", "DOMÍNIO"),
+                            "PATH",
+                            "FLAGS",
+                        ] {
                             ui.label(
                                 RichText::new(h)
                                     .size(10.5)
@@ -867,8 +1088,11 @@ fn show_response_tests(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
         empty_state(
             ui,
             palette,
-            "Nenhuma asserção executada",
-            "Adicione regras na aba 'Testes' da requisição para validá-las automaticamente.",
+            tr("No assertions executed", "Nenhuma asserção executada"),
+            tr(
+                "Add rules in the request 'Tests' tab to validate them automatically.",
+                "Adicione regras na aba 'Testes' da requisição para validá-las automaticamente.",
+            ),
         );
         return;
     }
@@ -879,9 +1103,9 @@ fn show_response_tests(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
         .show(ui, |ui| {
             for res in &resp.assertion_results {
                 let (badge, col) = if res.passed {
-                    ("PASSOU", SUCCESS_GREEN)
+                    (tr("PASSED", "PASSOU"), SUCCESS_GREEN)
                 } else {
-                    ("FALHOU", DANGER_RED)
+                    (tr("FAILED", "FALHOU"), DANGER_RED)
                 };
                 surface_card(palette)
                     .inner_margin(Margin::same(10))

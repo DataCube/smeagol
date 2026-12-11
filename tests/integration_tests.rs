@@ -75,19 +75,19 @@ fn test_openapi_yaml_import_and_roundtrip_export() {
 }
 
 #[test]
-fn test_openapi_json_and_postman_and_smeagol_native_roundtrips() {
+fn test_openapi_json_and_collection_v2_and_smeagol_native_roundtrips() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/tasks_openapi.json");
     let (col, fmt) = import_collection_from_file(&path).expect("import OpenAPI JSON");
     assert_eq!(fmt, DetectedFormat::OpenApi3);
     assert_eq!(col.all_requests().len(), 3);
 
-    // Postman v2.1 roundtrip
-    let pm_json =
-        export_collection_to_string(&col, ExportFormat::PostmanV2Json).expect("export postman");
-    let (pm_col, pm_fmt) = import_collection_from_str(&pm_json).expect("reimport postman");
-    assert_eq!(pm_fmt, DetectedFormat::PostmanV2);
-    assert_eq!(pm_col.name, col.name);
-    assert_eq!(pm_col.all_requests().len(), 3);
+    // Collection v2.1 roundtrip
+    let cv2_json =
+        export_collection_to_string(&col, ExportFormat::CollectionV2Json).expect("export v2");
+    let (cv2_col, cv2_fmt) = import_collection_from_str(&cv2_json).expect("reimport v2");
+    assert_eq!(cv2_fmt, DetectedFormat::CollectionV2);
+    assert_eq!(cv2_col.name, col.name);
+    assert_eq!(cv2_col.all_requests().len(), 3);
 
     // Smeagol native YAML & JSON roundtrip
     let sm_yaml =
@@ -206,8 +206,8 @@ fn test_variables_path_and_query_sync() {
             fmt
         );
     }
-    let pm = export_collection_to_string(&col, ExportFormat::PostmanV2Json).unwrap();
-    assert!(pm.contains("col-initial.local"));
+    let cv2 = export_collection_to_string(&col, ExportFormat::CollectionV2Json).unwrap();
+    assert!(cv2.contains("col-initial.local"));
     let sm_yaml = export_collection_to_string(&col, ExportFormat::SmeagolYaml).unwrap();
     assert!(sm_yaml.contains("col-initial.local"));
 
@@ -369,6 +369,11 @@ fn test_json_path_and_assertions() {
     assert_eq!(lookup_json_path(&json, "user.name"), Some(&serde_json::json!("Frodo")));
     assert_eq!(lookup_json_path(&json, "$.user.items[1].id"), Some(&serde_json::json!(20)));
     assert_eq!(lookup_json_path(&json, "user.items.0.id"), Some(&serde_json::json!(10)));
+    // Malformed brackets must never panic
+    assert_eq!(lookup_json_path(&json, "user.items[0]]"), None);
+    assert_eq!(lookup_json_path(&json, "user.items[]"), None);
+    assert_eq!(lookup_json_path(&json, "user.items[0"), None);
+    assert_eq!(lookup_json_path(&json, "]"), None);
 }
 
 /// Spins up a tiny real HTTP/1.1 echo server on 127.0.0.1:0 that echoes method, path, headers, and body as JSON.
@@ -587,4 +592,131 @@ async fn test_all_http_methods_auth_bodies_and_assertions() {
         &vars,
     );
     assert!(extra[0].passed);
+}
+
+#[test]
+fn test_collection_v2_docs_and_mock_examples_roundtrip_and_codegen() {
+    use smeagol::codegen::{CodeLanguage, generate_code_snippet};
+    use smeagol::exporters::export_collection_v2_json;
+    use smeagol::importers::{DetectedFormat, import_collection_from_str};
+
+    let collection_v2_json = r###"{
+      "info": {
+        "id": "11111111-2222-3333-4444-555555555555",
+        "name": "API Pedidos",
+        "description": { "content": "Documentação geral da API", "type": "text/markdown" },
+        "schema": "collection/v2.1.0"
+      },
+      "variable": [
+        { "key": "baseUrl", "value": "https://pedidos.exemplo.com" }
+      ],
+      "item": [
+        {
+          "name": "Pedidos",
+          "description": { "content": "Endpoints de gestão de pedidos" },
+          "item": [
+            {
+              "name": "Consultar Pedido",
+              "request": {
+                "method": "GET",
+                "description": {
+                  "content": "## Consultar Pedido\nRetorna detalhes de um pedido.\n- Requer token Bearer",
+                  "type": "text/markdown"
+                },
+                "header": [
+                  { "key": "X-Tenant", "value": "acme", "description": "Identificador do tenant" }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/v1/orders/:orderId?include=items",
+                  "query": [
+                    { "key": "include", "value": "items", "description": "Campos expandidos" }
+                  ],
+                  "variable": [
+                    { "key": "orderId", "value": "ord-99", "description": "ID do pedido" }
+                  ]
+                }
+              },
+              "response": [
+                {
+                  "name": "200 OK - Pedido encontrado",
+                  "originalRequest": {
+                    "method": "GET",
+                    "header": [{ "key": "X-Tenant", "value": "acme" }],
+                    "url": { "raw": "{{baseUrl}}/v1/orders/ord-99?include=items" }
+                  },
+                  "status": "OK",
+                  "code": 200,
+                  "previewLanguage": "json",
+                  "header": [
+                    { "key": "Content-Type", "value": "application/json" }
+                  ],
+                  "body": "{\"id\":\"ord-99\",\"total\":149.90,\"status\":\"PAID\"}"
+                },
+                {
+                  "name": "404 Not Found - Pedido inexistente",
+                  "status": "Not Found",
+                  "code": 404,
+                  "body": "{\"error\":\"order_not_found\"}"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }"###;
+
+    let (col, fmt) = import_collection_from_str(collection_v2_json).expect("v2 import");
+    assert_eq!(fmt, DetectedFormat::CollectionV2);
+    assert_eq!(col.description, "Documentação geral da API");
+    assert_eq!(col.folders.len(), 1);
+    assert_eq!(col.folders[0].description, "Endpoints de gestão de pedidos");
+
+    let req = &col.folders[0].requests[0];
+    assert!(req.description.contains("Consultar Pedido"));
+    assert_eq!(req.examples.len(), 2);
+    assert_eq!(req.examples[0].name, "200 OK - Pedido encontrado");
+    assert_eq!(req.examples[0].status_code, Some(200));
+    assert_eq!(req.examples[0].status_text, "OK");
+    assert_eq!(req.examples[0].preview_language, "json");
+    assert!(req.examples[0].response_body.contains("PAID"));
+    assert_eq!(
+        req.examples[0].request_url,
+        "{{baseUrl}}/v1/orders/ord-99?include=items"
+    );
+    assert_eq!(req.examples[1].status_code, Some(404));
+    assert_eq!(req.examples[1].preview_language, "json");
+
+    // Round-trip back to Collection v2.1 JSON and re-import
+    let exported = export_collection_v2_json(&col).expect("v2 export");
+    let (reimported, _) = import_collection_from_str(&exported).expect("reimport");
+    let re_req = &reimported.folders[0].requests[0];
+    assert_eq!(re_req.description, req.description);
+    assert_eq!(re_req.examples.len(), 2);
+    assert_eq!(re_req.examples[0].response_body, req.examples[0].response_body);
+    assert_eq!(re_req.examples[1].status_code, Some(404));
+
+    // Verify code snippets for requested languages
+    let mut vars = std::collections::HashMap::new();
+    vars.insert("baseUrl".to_string(), "https://pedidos.exemplo.com".to_string());
+    for lang in [
+        CodeLanguage::Curl,
+        CodeLanguage::Bash,
+        CodeLanguage::PythonRequests,
+        CodeLanguage::GoNetHttp,
+        CodeLanguage::PhpCurl,
+    ] {
+        let code = generate_code_snippet(lang, req, &vars, &AuthConfig::None, &[], true);
+        assert!(
+            code.contains("https://pedidos.exemplo.com/v1/orders/ord-99?include=items"),
+            "missing resolved URL in {:?}:\n{}",
+            lang,
+            code
+        );
+        assert!(
+            code.contains("X-Tenant") && code.contains("acme"),
+            "missing header in {:?}:\n{}",
+            lang,
+            code
+        );
+    }
 }
