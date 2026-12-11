@@ -137,6 +137,137 @@ pub fn icon_save_button(ui: &mut Ui, palette: Palette) -> Response {
     resp
 }
 
+fn allocate_icon_button(ui: &mut Ui, palette: Palette) -> (Rect, Response, Color32) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    let fg = if resp.hovered() {
+        palette.text_primary
+    } else {
+        palette.text_secondary
+    };
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let bg = if resp.is_pointer_button_down_on() {
+            palette.border
+        } else if resp.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        let border = if resp.hovered() {
+            palette.border_strong
+        } else {
+            palette.border
+        };
+        p.rect_filled(rect, CornerRadius::same(5), bg);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+    }
+    (rect, resp, fg)
+}
+
+/// Crisp vector Info / About icon button (circled 'i').
+pub fn icon_info_button(ui: &mut Ui, palette: Palette) -> Response {
+    let (rect, resp, fg) = allocate_icon_button(ui, palette);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let c = rect.center();
+        p.circle_stroke(c, 6.2, Stroke::new(1.35, fg));
+        p.circle_filled(pos2(c.x, c.y - 2.6), 1.0, fg);
+        p.line_segment(
+            [pos2(c.x, c.y - 0.3), pos2(c.x, c.y + 3.4)],
+            Stroke::new(1.45, fg),
+        );
+    }
+    resp
+}
+
+/// Crisp vector Theme icon button (Sun when dark mode -> switch to light; Crescent Moon when light mode -> switch to dark).
+pub fn icon_theme_button(ui: &mut Ui, dark_mode: bool, palette: Palette) -> Response {
+    let (rect, resp, fg) = allocate_icon_button(ui, palette);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let c = rect.center();
+        if dark_mode {
+            // Sun icon
+            p.circle_stroke(c, 3.1, Stroke::new(1.35, fg));
+            for i in 0..8 {
+                let angle = (i as f32) * std::f32::consts::FRAC_PI_4;
+                let dir = vec2(angle.cos(), angle.sin());
+                p.line_segment([c + dir * 4.7, c + dir * 6.5], Stroke::new(1.3, fg));
+            }
+        } else {
+            // Crescent Moon icon (drawn via outer circle + masked inner circle)
+            let bg = if resp.is_pointer_button_down_on() {
+                palette.border
+            } else if resp.hovered() {
+                palette.surface_hover
+            } else {
+                palette.surface
+            };
+            p.circle_filled(c, 5.6, fg);
+            p.circle_filled(pos2(c.x + 2.6, c.y - 2.0), 4.6, bg);
+        }
+    }
+    resp
+}
+
+/// Crisp vector Split-Layout icon button (horizontal or vertical split-pane glyph).
+pub fn icon_split_button(ui: &mut Ui, horizontal_split: bool, palette: Palette) -> Response {
+    let (rect, resp, fg) = allocate_icon_button(ui, palette);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let c = rect.center();
+        let box_rect = Rect::from_center_size(c, vec2(12.5, 11.5));
+        let stroke = Stroke::new(1.35, fg);
+        p.rect_stroke(
+            box_rect,
+            CornerRadius::same(2),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+        if horizontal_split {
+            // Clicking will switch to Stacked (horizontal divider)
+            p.line_segment(
+                [
+                    pos2(box_rect.left() + 1.0, c.y),
+                    pos2(box_rect.right() - 1.0, c.y),
+                ],
+                stroke,
+            );
+        } else {
+            // Clicking will switch to Side-by-Side (vertical divider)
+            p.line_segment(
+                [
+                    pos2(c.x, box_rect.top() + 1.0),
+                    pos2(c.x, box_rect.bottom() - 1.0),
+                ],
+                stroke,
+            );
+        }
+    }
+    resp
+}
+
+/// Crisp vector Environments / Variables settings icon button (3 horizontal sliders).
+pub fn icon_env_button(ui: &mut Ui, palette: Palette) -> Response {
+    let (rect, resp, fg) = allocate_icon_button(ui, palette);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let c = rect.center();
+        let stroke = Stroke::new(1.3, fg);
+        for (dy, knob_dx) in [(-4.0, -2.5), (0.0, 2.5), (4.0, -1.0)] {
+            let y = c.y + dy;
+            p.line_segment([pos2(c.x - 5.5, y), pos2(c.x + 5.5, y)], stroke);
+            p.circle_filled(pos2(c.x + knob_dx, y), 1.8, fg);
+        }
+    }
+    resp
+}
+
 /// Renders a uniform-width tinted pill badge (used for HTTP methods, COL, status codes, etc.).
 pub fn badge_pill(ui: &mut Ui, text: &str, color: Color32, dark: bool, min_width: f32) -> Response {
     let font = FontId::monospace(10.5);
@@ -338,24 +469,24 @@ pub fn code_frame(palette: Palette) -> Frame {
         .inner_margin(Margin::same(8))
 }
 
-/// Calm, centered empty state.
+/// Calm, truly horizontally & vertically centered empty state.
 pub fn empty_state(ui: &mut Ui, palette: Palette, title: &str, subtitle: &str) {
-    ui.centered_and_justified(|ui| {
-        ui.vertical_centered(|ui| {
-            ui.add_space(12.0);
-            ui.label(
-                RichText::new(title)
-                    .size(14.0)
-                    .strong()
-                    .color(palette.text_secondary),
-            );
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new(subtitle)
-                    .size(12.0)
-                    .color(palette.text_muted),
-            );
-        });
+    let avail = ui.available_size();
+    let content_h = 44.0;
+    ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Center), |ui| {
+        ui.add_space(((avail.y - content_h) * 0.5).max(8.0));
+        ui.label(
+            RichText::new(title)
+                .size(14.5)
+                .strong()
+                .color(palette.text_secondary),
+        );
+        ui.add_space(4.0);
+        ui.label(
+            RichText::new(subtitle)
+                .size(12.0)
+                .color(palette.text_muted),
+        );
     });
 }
 

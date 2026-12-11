@@ -35,7 +35,6 @@ pub struct ExportModalState {
     pub open: bool,
     pub collection_id: Option<Uuid>,
     pub format: ExportFormat,
-    pub preview: String,
     pub status_msg: Option<(bool, String)>,
 }
 
@@ -45,7 +44,6 @@ impl Default for ExportModalState {
             open: false,
             collection_id: None,
             format: ExportFormat::OpenApiYaml,
-            preview: String::new(),
             status_msg: None,
         }
     }
@@ -56,6 +54,7 @@ pub struct EnvModalState {
     pub selected_env_id: Option<Uuid>,
     pub editing_globals: bool,
     pub new_env_name: String,
+    pub var_filter: String,
 }
 
 impl Default for EnvModalState {
@@ -65,6 +64,7 @@ impl Default for EnvModalState {
             selected_env_id: None,
             editing_globals: false,
             new_env_name: String::new(),
+            var_filter: String::new(),
         }
     }
 }
@@ -310,10 +310,11 @@ pub fn show_export_modal(
         state.collection_id = collections.first().map(|c| c.id);
     }
 
-    egui::Window::new("Exportar Coleção (OpenAPI YAML / JSON / Postman)")
+    egui::Window::new("Exportar Coleção")
         .open(&mut is_open)
-        .default_size([700.0, 520.0])
-        .resizable(true)
+        .default_size([480.0, 210.0])
+        .resizable(false)
+        .collapsible(false)
         .show(ctx, |ui| {
             if collections.is_empty() {
                 ui.label(
@@ -323,72 +324,75 @@ pub fn show_export_modal(
                 return;
             }
 
-            let mut need_refresh = state.preview.is_empty();
-
             surface_card(palette).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(RichText::new("Coleção:").color(palette.text_secondary));
-                    let current_name = collections
-                        .iter()
-                        .find(|c| Some(c.id) == state.collection_id)
-                        .map(|c| c.name.as_str())
-                        .unwrap_or("-");
-                    egui::ComboBox::from_id_salt("export_col_select")
-                        .width(200.0)
-                        .selected_text(current_name)
-                        .show_ui(ui, |ui| {
-                            for col in collections {
-                                if ui
-                                    .selectable_value(
-                                        &mut state.collection_id,
-                                        Some(col.id),
-                                        &col.name,
-                                    )
-                                    .changed()
-                                {
-                                    need_refresh = true;
+                egui::Grid::new("export_form_grid")
+                    .num_columns(2)
+                    .spacing([12.0, 10.0])
+                    .show(ui, |ui| {
+                        ui.label(RichText::new("Coleção:").color(palette.text_secondary));
+                        let current_name = collections
+                            .iter()
+                            .find(|c| Some(c.id) == state.collection_id)
+                            .map(|c| c.name.as_str())
+                            .unwrap_or("-");
+                        egui::ComboBox::from_id_salt("export_col_select")
+                            .width(300.0)
+                            .selected_text(current_name)
+                            .show_ui(ui, |ui| {
+                                for col in collections {
+                                    if ui
+                                        .selectable_value(
+                                            &mut state.collection_id,
+                                            Some(col.id),
+                                            &col.name,
+                                        )
+                                        .changed()
+                                    {
+                                        state.status_msg = None;
+                                    }
                                 }
-                            }
-                        });
+                            });
+                        ui.end_row();
 
-                    ui.separator();
-                    ui.label(RichText::new("Formato:").color(palette.text_secondary));
-                    egui::ComboBox::from_id_salt("export_fmt_select")
-                        .width(210.0)
-                        .selected_text(state.format.label())
-                        .show_ui(ui, |ui| {
-                            for fmt in ExportFormat::all() {
-                                if ui
-                                    .selectable_value(&mut state.format, fmt, fmt.label())
-                                    .changed()
-                                {
-                                    need_refresh = true;
+                        ui.label(RichText::new("Formato:").color(palette.text_secondary));
+                        egui::ComboBox::from_id_salt("export_fmt_select")
+                            .width(300.0)
+                            .selected_text(state.format.label())
+                            .show_ui(ui, |ui| {
+                                for fmt in ExportFormat::all() {
+                                    if ui
+                                        .selectable_value(&mut state.format, fmt, fmt.label())
+                                        .changed()
+                                    {
+                                        state.status_msg = None;
+                                    }
                                 }
-                            }
-                        });
-                });
+                            });
+                        ui.end_row();
+                    });
+
+                if let Some(col) = collections
+                    .iter()
+                    .find(|c| Some(c.id) == state.collection_id)
+                {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} endpoints · {} pastas · Valores Correntes locais não são exportados",
+                            col.all_requests().len(),
+                            col.folders.len()
+                        ))
+                        .size(11.5)
+                        .color(palette.text_muted),
+                    );
+                }
             });
 
             let selected_col = collections
                 .iter()
                 .find(|c| Some(c.id) == state.collection_id);
 
-            if need_refresh {
-                if let Some(col) = selected_col {
-                    match export_collection_to_string(col, state.format) {
-                        Ok(txt) => {
-                            state.preview = txt;
-                            state.status_msg = None;
-                        }
-                        Err(e) => {
-                            state.preview.clear();
-                            state.status_msg = Some((false, e));
-                        }
-                    }
-                }
-            }
-
-            ui.add_space(8.0);
+            ui.add_space(10.0);
             ui.horizontal(|ui| {
                 let save_btn = egui::Button::new(
                     RichText::new("Salvar Arquivo...")
@@ -430,48 +434,28 @@ pub fn show_export_modal(
                     }
                 }
                 if ui.button("Copiar Conteúdo").clicked() {
-                    ui.ctx().copy_text(state.preview.clone());
-                    toast = Some(
-                        "Conteúdo exportado copiado para a área de transferência!".to_string(),
-                    );
-                }
-                if ui.button("Atualizar Prévia").clicked() {
                     if let Some(col) = selected_col {
-                        if let Ok(txt) = export_collection_to_string(col, state.format) {
-                            state.preview = txt;
+                        match export_collection_to_string(col, state.format) {
+                            Ok(txt) => {
+                                ui.ctx().copy_text(txt);
+                                let msg =
+                                    "Conteúdo exportado copiado para a área de transferência!"
+                                        .to_string();
+                                state.status_msg = Some((true, msg.clone()));
+                                toast = Some(msg);
+                            }
+                            Err(e) => {
+                                state.status_msg = Some((false, e));
+                            }
                         }
                     }
                 }
             });
 
             if let Some((ok, msg)) = &state.status_msg {
-                ui.add_space(4.0);
+                ui.add_space(6.0);
                 ui.colored_label(if *ok { SUCCESS_GREEN } else { DANGER_RED }, msg);
             }
-
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("PRÉ-VISUALIZAÇÃO")
-                    .size(10.5)
-                    .strong()
-                    .color(palette.text_muted),
-            );
-            ui.add_space(2.0);
-            code_frame(palette).show(ui, |ui| {
-                egui::ScrollArea::both()
-                    .id_salt("export_preview_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let mut view = state.preview.as_str();
-                        ui.add(
-                            egui::TextEdit::multiline(&mut view)
-                                .font(egui::TextStyle::Monospace)
-                                .desired_width(f32::INFINITY)
-                                .desired_rows(19)
-                                .frame(egui::Frame::NONE),
-                        );
-                    });
-            });
         });
 
     state.open = is_open;
@@ -500,148 +484,587 @@ pub fn show_environments_modal(
         state.selected_env_id = (*active_env_id).or_else(|| environments.first().map(|e| e.id));
     }
 
-    egui::Window::new("Ambientes e Variáveis Globais (100% Local)")
+    egui::Window::new("Ambientes e Variáveis Globais")
         .open(&mut is_open)
-        .default_size([760.0, 460.0])
+        .default_size([840.0, 520.0])
+        .min_size([660.0, 380.0])
         .resizable(true)
+        .collapsible(false)
         .show(ctx, |ui| {
-            ui.columns(2, |cols| {
-                cols[0].label(
-                    RichText::new("ESCOPOS")
-                        .size(10.5)
-                        .strong()
-                        .color(palette.text_muted),
-                );
-                cols[0].add_space(4.0);
+            let total_rect = ui.available_rect_before_wrap();
+            let left_w = 240.0_f32.min(total_rect.width() * 0.34);
+            let gap = 12.0;
+            let left_rect = egui::Rect::from_min_size(
+                total_rect.min,
+                egui::vec2(left_w, total_rect.height()),
+            );
+            let right_rect = egui::Rect::from_min_max(
+                egui::pos2(left_rect.right() + gap, total_rect.top()),
+                total_rect.max,
+            );
+            ui.allocate_rect(total_rect, egui::Sense::hover());
 
-                if cols[0]
-                    .selectable_label(
-                        state.editing_globals,
-                        RichText::new("Variáveis Globais").strong(),
-                    )
-                    .clicked()
-                {
-                    state.editing_globals = true;
-                }
-                cols[0].separator();
+            let mut delete_env_id: Option<Uuid> = None;
+            let mut duplicate_env_id: Option<Uuid> = None;
 
-                let mut delete_env_id: Option<Uuid> = None;
-                for env in environments.iter() {
-                    let is_selected =
-                        !state.editing_globals && state.selected_env_id == Some(env.id);
-                    let is_active = *active_env_id == Some(env.id);
-                    cols[0].horizontal(|ui| {
-                        let label = if is_active {
-                            RichText::new(format!("● {} (Ativo)", env.name))
-                                .color(SUCCESS_GREEN)
-                                .strong()
-                        } else {
-                            RichText::new(&env.name)
-                        };
-                        if ui.selectable_label(is_selected, label).clicked() {
-                            state.editing_globals = false;
-                            state.selected_env_id = Some(env.id);
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new("×").color(palette.text_muted))
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                delete_env_id = Some(env.id);
+            // ================================================================
+            // Left Master Sidebar (Scopes & Environments list)
+            // ================================================================
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(left_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(left_rect);
+                    egui::Frame::new()
+                        .fill(palette.sidebar)
+                        .stroke(egui::Stroke::new(1.0, palette.border))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::same(10))
+                        .show(ui, |ui| {
+                            ui.set_min_size(egui::vec2(
+                                (left_rect.width() - 22.0).max(120.0),
+                                (left_rect.height() - 22.0).max(200.0),
+                            ));
+
+                            // Global Scope section
+                            ui.label(
+                                RichText::new("ESCOPO GLOBAL")
+                                    .size(10.0)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            );
+                            ui.add_space(4.0);
+
+                            let global_frame = egui::Frame::new()
+                                .fill(if state.editing_globals {
+                                    palette.row_selected_bg
+                                } else {
+                                    palette.surface
+                                })
+                                .stroke(egui::Stroke::new(
+                                    1.0,
+                                    if state.editing_globals {
+                                        ACCENT_ORANGE
+                                    } else {
+                                        palette.border
+                                    },
+                                ))
+                                .corner_radius(egui::CornerRadius::same(6))
+                                .inner_margin(egui::Margin::symmetric(8, 6));
+
+                            let g_resp = global_frame.show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new("Variáveis Globais")
+                                            .strong()
+                                            .size(12.5)
+                                            .color(if state.editing_globals {
+                                                palette.text_primary
+                                            } else {
+                                                palette.text_secondary
+                                            }),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.label(
+                                                RichText::new(globals.len().to_string())
+                                                    .size(10.5)
+                                                    .monospace()
+                                                    .color(palette.text_muted),
+                                            );
+                                        },
+                                    );
+                                });
+                            });
+                            if g_resp.response.interact(egui::Sense::click()).clicked() {
+                                state.editing_globals = true;
                             }
-                            if !is_active && ui.small_button("Ativar").clicked() {
-                                *active_env_id = Some(env.id);
-                                changed = true;
+
+                            ui.add_space(12.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("AMBIENTES")
+                                        .size(10.0)
+                                        .strong()
+                                        .color(palette.text_muted),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(environments.len().to_string())
+                                                .size(10.0)
+                                                .monospace()
+                                                .color(palette.text_muted),
+                                        );
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+
+                            // Create new environment bar
+                            let create_w = ui.available_width();
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(create_w, 28.0),
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let add_btn = egui::Button::new(
+                                        RichText::new("+").color(Color32::WHITE).strong(),
+                                    )
+                                    .fill(ACCENT_ORANGE);
+                                    let clicked = ui
+                                        .add_sized([28.0, 26.0], add_btn)
+                                        .on_hover_text("Criar ambiente")
+                                        .clicked();
+
+                                    let input_w = ui.available_width().max(60.0);
+                                    let resp = ui.add_sized(
+                                        [input_w, 26.0],
+                                        egui::TextEdit::singleline(&mut state.new_env_name)
+                                            .hint_text("Novo ambiente...")
+                                            .clip_text(true),
+                                    );
+                                    let enter = resp.lost_focus()
+                                        && ui.input(|i| i.key_pressed(egui::Key::Enter));
+
+                                    if (clicked || enter)
+                                        && !state.new_env_name.trim().is_empty()
+                                    {
+                                        let env = Environment::new(state.new_env_name.trim());
+                                        let id = env.id;
+                                        environments.push(env);
+                                        state.selected_env_id = Some(id);
+                                        state.editing_globals = false;
+                                        state.new_env_name.clear();
+                                        changed = true;
+                                    }
+                                },
+                            );
+
+                            ui.add_space(6.0);
+
+                            // Environments list
+                            let list_h = (ui.available_height()
+                                - if active_env_id.is_some() { 34.0 } else { 4.0 })
+                            .max(80.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt("env_list_scroll")
+                                .max_height(list_h)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+
+                                    if environments.is_empty() {
+                                        ui.add_space(10.0);
+                                        egui::Frame::new()
+                                            .fill(palette.code_bg)
+                                            .stroke(egui::Stroke::new(1.0, palette.border))
+                                            .corner_radius(egui::CornerRadius::same(6))
+                                            .inner_margin(egui::Margin::same(10))
+                                            .show(ui, |ui| {
+                                                ui.style_mut().wrap_mode =
+                                                    Some(egui::TextWrapMode::Wrap);
+                                                ui.label(
+                                                    RichText::new("Sem ambientes cadastrados")
+                                                        .strong()
+                                                        .size(12.0)
+                                                        .color(palette.text_secondary),
+                                                );
+                                                ui.add_space(4.0);
+                                                ui.label(
+                                                    RichText::new(
+                                                        "Crie ambientes acima (ex: Local, HML, Produção) para alternar {{baseUrl}} e tokens com 1 clique.",
+                                                    )
+                                                    .size(11.0)
+                                                    .color(palette.text_muted),
+                                                );
+                                            });
+                                        return;
+                                    }
+
+                                    for env in environments.iter() {
+                                        let is_selected = !state.editing_globals
+                                            && state.selected_env_id == Some(env.id);
+                                        let is_active = *active_env_id == Some(env.id);
+
+                                        let row_frame = egui::Frame::new()
+                                            .fill(if is_selected {
+                                                palette.row_selected_bg
+                                            } else {
+                                                palette.surface
+                                            })
+                                            .stroke(egui::Stroke::new(
+                                                1.0,
+                                                if is_selected {
+                                                    ACCENT_ORANGE
+                                                } else if is_active {
+                                                    Color32::from_rgba_unmultiplied(
+                                                        73, 204, 144, 110,
+                                                    )
+                                                } else {
+                                                    palette.border
+                                                },
+                                            ))
+                                            .corner_radius(egui::CornerRadius::same(6))
+                                            .inner_margin(egui::Margin::symmetric(8, 6));
+
+                                        let row = row_frame.show(ui, |ui| {
+                                            ui.set_min_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                if is_active {
+                                                    ui.label(
+                                                        RichText::new("●")
+                                                            .color(SUCCESS_GREEN)
+                                                            .size(11.0),
+                                                    );
+                                                }
+                                                ui.label(
+                                                    RichText::new(&env.name)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(if is_selected || is_active {
+                                                            palette.text_primary
+                                                        } else {
+                                                            palette.text_secondary
+                                                        }),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        ui.label(
+                                                            RichText::new(
+                                                                env.variables.len().to_string(),
+                                                            )
+                                                            .size(10.5)
+                                                            .monospace()
+                                                            .color(palette.text_muted),
+                                                        );
+                                                    },
+                                                );
+                                            });
+                                        });
+
+                                        let click_resp = row
+                                            .response
+                                            .interact(egui::Sense::click())
+                                            .on_hover_text(
+                                                "Clique para editar · Botão direito para opções",
+                                            );
+                                        if click_resp.clicked() {
+                                            state.editing_globals = false;
+                                            state.selected_env_id = Some(env.id);
+                                        }
+                                        click_resp.context_menu(|ui| {
+                                            if is_active {
+                                                if ui.button("Desativar ambiente").clicked() {
+                                                    *active_env_id = None;
+                                                    changed = true;
+                                                    ui.close();
+                                                }
+                                            } else if ui.button("Ativar ambiente").clicked() {
+                                                *active_env_id = Some(env.id);
+                                                changed = true;
+                                                ui.close();
+                                            }
+                                            if ui.button("Duplicar ambiente").clicked() {
+                                                duplicate_env_id = Some(env.id);
+                                                ui.close();
+                                            }
+                                            ui.separator();
+                                            if ui
+                                                .button(
+                                                    RichText::new("Excluir ambiente")
+                                                        .color(DANGER_RED),
+                                                )
+                                                .clicked()
+                                            {
+                                                delete_env_id = Some(env.id);
+                                                ui.close();
+                                            }
+                                        });
+
+                                        ui.add_space(4.0);
+                                    }
+                                });
+
+                            // Quick deactivate button at bottom if an environment is active
+                            if active_env_id.is_some() {
+                                ui.add_space(4.0);
+                                if ui
+                                    .add_sized(
+                                        [ui.available_width(), 24.0],
+                                        egui::Button::new(
+                                            RichText::new("Voltar para Sem Ambiente")
+                                                .size(11.5)
+                                                .color(palette.text_secondary),
+                                        ),
+                                    )
+                                    .clicked()
+                                {
+                                    *active_env_id = None;
+                                    changed = true;
+                                }
                             }
                         });
-                    });
-                }
+                },
+            );
 
-                if let Some(del_id) = delete_env_id {
-                    environments.retain(|e| e.id != del_id);
-                    if *active_env_id == Some(del_id) {
-                        *active_env_id = environments.first().map(|e| e.id);
+            // ================================================================
+            // Right Detail Editor (Globals or Selected Environment)
+            // ================================================================
+            ui.scope_builder(
+                egui::UiBuilder::new()
+                    .max_rect(right_rect)
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+                |ui| {
+                    ui.set_clip_rect(right_rect);
+
+                    if state.editing_globals {
+                        // Globals header
+                        ui.horizontal(|ui| {
+                            badge_pill(ui, "GLOBAL", COLLECTION_TEAL, palette.dark, 56.0);
+                            ui.label(
+                                RichText::new("Variáveis Globais")
+                                    .strong()
+                                    .size(15.0)
+                                    .color(palette.text_primary),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let add_btn = egui::Button::new(
+                                        RichText::new("+ Variável")
+                                            .color(Color32::WHITE)
+                                            .strong(),
+                                    )
+                                    .fill(ACCENT_ORANGE);
+                                    if ui.add(add_btn).clicked() {
+                                        globals.push(EnvVariable::new("", ""));
+                                        changed = true;
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Disponíveis em todas as coleções via {{chave}}. Precedência: Globais < Coleção < Ambiente ativo. Dinâmicas: {{$uuid}}, {{$timestamp}}, {{$isoTimestamp}}, {{$randomInt}}.",
+                            )
+                            .size(11.5)
+                            .color(palette.text_muted),
+                        );
+                        ui.add_space(8.0);
+
+                        if !globals.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.var_filter)
+                                    .hint_text("Filtrar variáveis globais...")
+                                    .desired_width(220.0)
+                                    .clip_text(true),
+                            );
+                            ui.add_space(6.0);
+                        }
+
+                        if show_env_vars_table(
+                            ui,
+                            "globals_table",
+                            globals,
+                            &state.var_filter,
+                            palette,
+                        ) {
+                            changed = true;
+                        }
+                    } else if let Some(env) = environments
+                        .iter_mut()
+                        .find(|e| Some(e.id) == state.selected_env_id)
+                    {
+                        let env_id = env.id;
+                        let is_active = *active_env_id == Some(env_id);
+
+                        // Environment Header Row
+                        ui.horizontal(|ui| {
+                            if is_active {
+                                badge_pill(ui, "ATIVO", SUCCESS_GREEN, palette.dark, 52.0);
+                            } else {
+                                badge_pill(ui, "INATIVO", palette.text_muted, palette.dark, 56.0);
+                            }
+
+                            let name_w = (ui.available_width() - 310.0).clamp(110.0, 220.0);
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut env.name)
+                                        .desired_width(name_w)
+                                        .clip_text(true),
+                                )
+                                .changed()
+                            {
+                                changed = true;
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let add_btn = egui::Button::new(
+                                        RichText::new("+ Variável")
+                                            .color(Color32::WHITE)
+                                            .strong(),
+                                    )
+                                    .fill(ACCENT_ORANGE);
+                                    if ui.add(add_btn).clicked() {
+                                        env.variables.push(EnvVariable::new("", ""));
+                                        changed = true;
+                                    }
+
+                                    if ui
+                                        .button(RichText::new("Excluir").color(DANGER_RED))
+                                        .clicked()
+                                    {
+                                        delete_env_id = Some(env_id);
+                                    }
+
+                                    if ui
+                                        .button("Duplicar")
+                                        .on_hover_text("Criar cópia deste ambiente")
+                                        .clicked()
+                                    {
+                                        duplicate_env_id = Some(env_id);
+                                    }
+
+                                    if is_active {
+                                        if ui.button("Desativar").clicked() {
+                                            *active_env_id = None;
+                                            changed = true;
+                                        }
+                                    } else {
+                                        let act_btn = egui::Button::new(
+                                            RichText::new("Ativar")
+                                                .color(Color32::WHITE)
+                                                .strong(),
+                                        )
+                                        .fill(SUCCESS_GREEN);
+                                        if ui.add(act_btn).clicked() {
+                                            *active_env_id = Some(env_id);
+                                            changed = true;
+                                        }
+                                    }
+                                },
+                            );
+                        });
+
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(
+                                "Quando este ambiente estiver ativo, suas variáveis sobrescrevem as variáveis da Coleção e Globais automaticamente (100% local).",
+                            )
+                            .size(11.5)
+                            .color(palette.text_muted),
+                        );
+                        ui.add_space(8.0);
+
+                        if !env.variables.is_empty() {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut state.var_filter)
+                                    .hint_text("Filtrar variáveis...")
+                                    .desired_width(220.0)
+                                    .clip_text(true),
+                            );
+                            ui.add_space(6.0);
+                        }
+
+                        if show_env_vars_table(
+                            ui,
+                            "env_vars_table",
+                            &mut env.variables,
+                            &state.var_filter,
+                            palette,
+                        ) {
+                            changed = true;
+                        }
+                    } else {
+                        // Clean Empty State when no environments exist yet
+                        surface_card(palette).show(ui, |ui| {
+                            let inner_size = egui::vec2(
+                                (right_rect.width() - 26.0).max(200.0),
+                                (right_rect.height() - 26.0).max(200.0),
+                            );
+                            let content_h = 104.0;
+                            ui.allocate_ui_with_layout(
+                                inner_size,
+                                egui::Layout::top_down(egui::Align::Center),
+                                |ui| {
+                                    ui.add_space(((inner_size.y - content_h) * 0.5).max(12.0));
+                                    ui.label(
+                                        RichText::new("Nenhum ambiente selecionado")
+                                            .size(15.0)
+                                            .strong()
+                                            .color(palette.text_primary),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(
+                                            "Crie seu primeiro ambiente na barra à esquerda (ex: Local, Homologação, Produção)\nou selecione Variáveis Globais para definir valores compartilhados.",
+                                        )
+                                        .size(12.0)
+                                        .color(palette.text_muted),
+                                    );
+                                    ui.add_space(12.0);
+                                    ui.horizontal(|ui| {
+                                        let quick_presets = ["Local", "Homologação", "Produção"];
+                                        for preset in quick_presets {
+                                            if ui.button(format!("+ Criar '{preset}'")).clicked() {
+                                                let mut env = Environment::new(preset);
+                                                env.variables.push(EnvVariable::new(
+                                                    "baseUrl",
+                                                    if preset == "Local" {
+                                                        "http://localhost:8080"
+                                                    } else {
+                                                        ""
+                                                    },
+                                                ));
+                                                let id = env.id;
+                                                environments.push(env);
+                                                state.selected_env_id = Some(id);
+                                                state.editing_globals = false;
+                                                changed = true;
+                                            }
+                                        }
+                                    });
+                                },
+                            );
+                        });
                     }
-                    if state.selected_env_id == Some(del_id) {
-                        state.selected_env_id = environments.first().map(|e| e.id);
-                    }
+                },
+            );
+
+            // Process deferred duplicate / delete actions cleanly
+            if let Some(dup_id) = duplicate_env_id {
+                if let Some(orig) = environments.iter().find(|e| e.id == dup_id).cloned() {
+                    let mut copy = orig;
+                    copy.id = Uuid::new_v4();
+                    copy.name = format!("{} (Cópia)", copy.name);
+                    let new_id = copy.id;
+                    environments.push(copy);
+                    state.selected_env_id = Some(new_id);
+                    state.editing_globals = false;
                     changed = true;
                 }
+            }
 
-                cols[0].add_space(10.0);
-                cols[0].horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.new_env_name)
-                            .hint_text("Novo ambiente...")
-                            .desired_width(160.0),
-                    );
-                    if ui.button("+ Criar").clicked() && !state.new_env_name.trim().is_empty() {
-                        let env = Environment::new(state.new_env_name.trim());
-                        let id = env.id;
-                        environments.push(env);
-                        state.selected_env_id = Some(id);
-                        state.editing_globals = false;
-                        state.new_env_name.clear();
-                        changed = true;
-                    }
-                });
-
-                // Right column: variables editor
-                if state.editing_globals {
-                    cols[1].horizontal(|ui| {
-                        ui.strong("Variáveis Globais");
-                        if ui.small_button("+ Variável").clicked() {
-                            globals.push(EnvVariable::new("", ""));
-                            changed = true;
-                        }
-                    });
-                    cols[1].label(
-                        RichText::new(
-                            "Use {{chave}} em URLs, headers, auth ou body. Dinâmicas: {{$uuid}}, {{$timestamp}}, {{$isoTimestamp}}, {{$randomInt}}.",
-                        )
-                        .size(11.5)
-                        .color(palette.text_muted),
-                    );
-                    cols[1].add_space(6.0);
-                    if show_env_vars_table(&mut cols[1], "globals_table", globals, palette) {
-                        changed = true;
-                    }
-                } else if let Some(env) = environments
-                    .iter_mut()
-                    .find(|e| Some(e.id) == state.selected_env_id)
-                {
-                    cols[1].horizontal(|ui| {
-                        ui.label("Nome:");
-                        if ui
-                            .add(egui::TextEdit::singleline(&mut env.name).desired_width(170.0))
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                        if ui.small_button("+ Variável").clicked() {
-                            env.variables.push(EnvVariable::new("", ""));
-                            changed = true;
-                        }
-                    });
-                    cols[1].add_space(6.0);
-                    if show_env_vars_table(
-                        &mut cols[1],
-                        "env_vars_table",
-                        &mut env.variables,
-                        palette,
-                    ) {
-                        changed = true;
-                    }
-                } else {
-                    cols[1].label(
-                        RichText::new("Selecione ou crie um ambiente.")
-                            .color(palette.text_muted),
-                    );
+            if let Some(del_id) = delete_env_id {
+                environments.retain(|e| e.id != del_id);
+                if *active_env_id == Some(del_id) {
+                    *active_env_id = None;
                 }
-            });
+                if state.selected_env_id == Some(del_id) {
+                    state.selected_env_id = environments.first().map(|e| e.id);
+                }
+                changed = true;
+            }
         });
 
     state.open = is_open;
@@ -652,86 +1075,210 @@ fn show_env_vars_table(
     ui: &mut egui::Ui,
     id: &str,
     vars: &mut Vec<EnvVariable>,
+    filter: &str,
     palette: Palette,
 ) -> bool {
     let mut changed = false;
     let mut remove_idx = None;
+    let q = filter.trim().to_lowercase();
 
-    code_frame(palette).show(ui, |ui| {
-        egui::ScrollArea::vertical()
-            .id_salt(id)
-            .max_height(310.0)
-            .show(ui, |ui| {
-                egui::Grid::new(format!("{id}_grid"))
-                    .num_columns(5)
-                    .spacing([6.0, 5.0])
-                    .show(ui, |ui| {
-                        ui.label("");
-                        ui.label(
-                            RichText::new("CHAVE")
-                                .size(10.5)
-                                .strong()
-                                .color(palette.text_muted),
-                        );
-                        ui.label(
-                            RichText::new("VALOR")
-                                .size(10.5)
-                                .strong()
-                                .color(palette.text_muted),
-                        );
-                        ui.label(
-                            RichText::new("OCULTA")
-                                .size(10.5)
-                                .strong()
-                                .color(palette.text_muted),
-                        );
-                        ui.label("");
-                        ui.end_row();
+    let outer_w = ui.available_width().max(320.0);
+    let inner_w = (outer_w - 18.0).max(300.0);
+    let spacing_x = 6.0;
+    let check_w = 22.0;
+    let secret_w = 54.0;
+    let del_w = 24.0;
+    // Columns: [check] [key] [val] [secret] [del] -> 4 gaps
+    let flex = (inner_w - check_w - secret_w - del_w - spacing_x * 4.0).max(160.0);
+    let key_w = (flex * 0.36).floor().max(80.0);
+    let val_w = (flex - key_w).floor().max(80.0);
 
-                        for (idx, v) in vars.iter_mut().enumerate() {
-                            if ui.checkbox(&mut v.enabled, "").changed() {
-                                changed = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut v.key)
-                                        .hint_text("baseUrl")
-                                        .desired_width(110.0)
-                                        .font(egui::TextStyle::Monospace),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::TextEdit::singleline(&mut v.value)
-                                        .password(v.is_secret)
-                                        .hint_text("valor")
-                                        .desired_width(145.0)
-                                        .font(egui::TextStyle::Monospace),
-                                )
-                                .changed()
-                            {
-                                changed = true;
-                            }
-                            if ui.checkbox(&mut v.is_secret, "").changed() {
-                                changed = true;
-                            }
-                            if ui
-                                .add(
-                                    egui::Button::new(RichText::new("×").color(palette.text_muted))
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                remove_idx = Some(idx);
-                            }
-                            ui.end_row();
-                        }
+    egui::Frame::new()
+        .fill(palette.code_bg)
+        .stroke(egui::Stroke::new(1.0, palette.border))
+        .corner_radius(egui::CornerRadius::same(6))
+        .inner_margin(egui::Margin::ZERO)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // Header strip (100% flush with body)
+            egui::Frame::new()
+                .fill(palette.surface)
+                .corner_radius(egui::CornerRadius {
+                    nw: 6,
+                    ne: 6,
+                    sw: 0,
+                    se: 0,
+                })
+                .inner_margin(egui::Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing_x;
+                        ui.add_space(check_w);
+                        ui.add_sized(
+                            [key_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("CHAVE")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        ui.add_sized(
+                            [val_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("VALOR")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        ui.add_sized(
+                            [secret_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("OCULTA")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        ui.add_space(del_w);
                     });
-            });
-    });
+                });
+
+            let (div_rect, _) =
+                ui.allocate_exact_size(egui::vec2(inner_w + 16.0, 1.0), egui::Sense::hover());
+            ui.painter()
+                .rect_filled(div_rect, egui::CornerRadius::ZERO, palette.border);
+
+            // Scrollable body
+            let body_max_h = (ui.available_height() - 14.0).max(120.0);
+            egui::Frame::new()
+                .fill(palette.code_bg)
+                .corner_radius(egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 6,
+                    se: 6,
+                })
+                .inner_margin(egui::Margin::symmetric(8, 7))
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+
+                    if vars.is_empty() {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space(14.0);
+                            ui.label(
+                                RichText::new("Nenhuma variável neste escopo.")
+                                    .size(12.0)
+                                    .color(palette.text_muted),
+                            );
+                            ui.add_space(6.0);
+                            if ui.small_button("+ Adicionar primeira variável").clicked() {
+                                vars.push(EnvVariable::new("", ""));
+                                changed = true;
+                            }
+                            ui.add_space(10.0);
+                        });
+                        return;
+                    }
+
+                    egui::ScrollArea::vertical()
+                        .id_salt(id)
+                        .max_height(body_max_h)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 5.0;
+                            ui.push_id(id, |ui| {
+                                for (idx, v) in vars.iter_mut().enumerate() {
+                                    if !q.is_empty()
+                                        && !v.key.to_lowercase().contains(&q)
+                                        && !v.value.to_lowercase().contains(&q)
+                                    {
+                                        continue;
+                                    }
+                                    ui.push_id(idx, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = spacing_x;
+                                            if ui
+                                                .add_sized(
+                                                    [check_w, 24.0],
+                                                    egui::Checkbox::without_text(&mut v.enabled),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                            if ui
+                                                .add_sized(
+                                                    [key_w, 24.0],
+                                                    egui::TextEdit::singleline(&mut v.key)
+                                                        .hint_text("ex: baseUrl")
+                                                        .clip_text(true)
+                                                        .font(egui::TextStyle::Monospace),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                            if ui
+                                                .add_sized(
+                                                    [val_w, 24.0],
+                                                    egui::TextEdit::singleline(&mut v.value)
+                                                        .password(v.is_secret)
+                                                        .hint_text("valor")
+                                                        .clip_text(true)
+                                                        .font(egui::TextStyle::Monospace),
+                                                )
+                                                .changed()
+                                            {
+                                                changed = true;
+                                            }
+                                            ui.allocate_ui_with_layout(
+                                                egui::vec2(secret_w, 24.0),
+                                                egui::Layout::centered_and_justified(
+                                                    egui::Direction::LeftToRight,
+                                                ),
+                                                |ui| {
+                                                    if ui
+                                                        .checkbox(&mut v.is_secret, "")
+                                                        .on_hover_text(
+                                                            "Mascarar valor como senha/segredo",
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        changed = true;
+                                                    }
+                                                },
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    if ui
+                                                        .add_sized(
+                                                            [del_w, 24.0],
+                                                            egui::Button::new(
+                                                                RichText::new("×")
+                                                                    .size(14.0)
+                                                                    .color(palette.text_muted),
+                                                            )
+                                                            .frame(false),
+                                                        )
+                                                        .on_hover_text("Remover variável")
+                                                        .clicked()
+                                                    {
+                                                        remove_idx = Some(idx);
+                                                    }
+                                                },
+                                            );
+                                        });
+                                    });
+                                }
+                            });
+                        });
+                });
+        });
 
     if let Some(i) = remove_idx {
         vars.remove(i);

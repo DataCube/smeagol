@@ -279,6 +279,8 @@ fn test_workspace_open_tabs_persistence_roundtrip() {
     use smeagol::storage::{load_workspace_from, save_workspace_to};
 
     let mut ws = WorkspaceData::default();
+    assert!(ws.environments.is_empty());
+    assert!(ws.active_environment_id.is_none());
     let col_id = ws.collections[0].id;
     let draft_req = ApiRequest::new("Rascunho Local", HttpMethod::Post, "http://localhost:3000/test");
 

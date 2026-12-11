@@ -32,7 +32,10 @@ use crate::ui::response_panel::{ResponseSubTab, show_response_panel};
 use crate::ui::sidebar::{SidebarAction, SidebarState, collapse_collection_tree, show_sidebar};
 use crate::ui::theme::{ACCENT_ORANGE, Palette, SUCCESS_GREEN, apply_theme, method_color};
 use crate::ui::websocket_panel::{WsPanelAction, show_websocket_panel};
-use crate::ui::widgets::{badge_pill, paint_brand_mark, splitter_handle};
+use crate::ui::widgets::{
+    badge_pill, icon_env_button, icon_info_button, icon_split_button, icon_theme_button,
+    paint_brand_mark, splitter_handle,
+};
 use crate::variables::{build_variable_map, interpolate};
 use crate::websocket_client::{WsCommand, WsEvent, WsHandle, spawn_websocket};
 use chrono::Utc;
@@ -662,7 +665,6 @@ impl SmeagolApp {
                 SidebarAction::ExportCollection(id) => {
                     self.export_modal.collection_id = Some(id);
                     self.export_modal.format = ExportFormat::OpenApiYaml;
-                    self.export_modal.preview.clear();
                     self.export_modal.status_msg = None;
                     self.export_modal.open = true;
                 }
@@ -895,38 +897,40 @@ impl eframe::App for SmeagolApp {
                         .clicked()
                     {
                         self.export_modal.open = true;
-                        self.export_modal.preview.clear();
                         self.export_modal.status_msg = None;
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button("Sobre")
+                        ui.spacing_mut().item_spacing.x = 6.0;
+
+                        if icon_info_button(ui, palette)
                             .on_hover_text("Sobre o Smeagol e atalhos de teclado")
                             .clicked()
                         {
                             self.about_open = true;
                         }
 
-                        let theme_label = if self.workspace.dark_mode {
-                            "Tema Claro"
+                        let theme_tip = if self.workspace.dark_mode {
+                            "Alternar para Tema Claro"
                         } else {
-                            "Tema Escuro"
+                            "Alternar para Tema Escuro"
                         };
-                        if ui.button(theme_label).clicked() {
+                        if icon_theme_button(ui, self.workspace.dark_mode, palette)
+                            .on_hover_text(theme_tip)
+                            .clicked()
+                        {
                             self.workspace.dark_mode = !self.workspace.dark_mode;
                             apply_theme(&ctx, self.workspace.dark_mode);
                             self.persist();
                         }
 
-                        let split_label = if self.horizontal_split {
-                            "Empilhado"
+                        let split_tip = if self.horizontal_split {
+                            "Alternar para visualização Empilhada"
                         } else {
-                            "Lado a Lado"
+                            "Alternar para visualização Lado a Lado"
                         };
-                        if ui
-                            .button(split_label)
-                            .on_hover_text("Alternar layout Requisição / Resposta")
+                        if icon_split_button(ui, self.horizontal_split, palette)
+                            .on_hover_text(split_tip)
                             .clicked()
                         {
                             self.horizontal_split = !self.horizontal_split;
@@ -935,7 +939,10 @@ impl eframe::App for SmeagolApp {
 
                         ui.separator();
 
-                        if ui.button("Ambientes").clicked() {
+                        if icon_env_button(ui, palette)
+                            .on_hover_text("Gerenciar Ambientes e Variáveis Globais")
+                            .clicked()
+                        {
                             self.env_modal.open = true;
                         }
 
@@ -1490,7 +1497,6 @@ impl eframe::App for SmeagolApp {
                             CollectionPanelAction::Export => {
                                 self.export_modal.collection_id = Some(col_id);
                                 self.export_modal.format = ExportFormat::OpenApiYaml;
-                                self.export_modal.preview.clear();
                                 self.export_modal.status_msg = None;
                                 self.export_modal.open = true;
                             }

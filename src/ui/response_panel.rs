@@ -36,16 +36,18 @@ pub fn show_response_panel(
     let mut toast: Option<String> = None;
 
     if is_loading {
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| {
-                ui.spinner();
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new("Enviando requisição...")
-                        .strong()
-                        .color(palette.text_secondary),
-                );
-            });
+        let avail = ui.available_size();
+        let content_h = 54.0;
+        ui.allocate_ui_with_layout(avail, Layout::top_down(Align::Center), |ui| {
+            ui.add_space(((avail.y - content_h) * 0.5).max(8.0));
+            ui.add(egui::Spinner::new().size(24.0));
+            ui.add_space(10.0);
+            ui.label(
+                RichText::new("Enviando requisição...")
+                    .strong()
+                    .size(13.5)
+                    .color(palette.text_secondary),
+            );
         });
         return None;
     }

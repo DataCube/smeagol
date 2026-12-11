@@ -916,23 +916,10 @@ impl Default for WorkspaceData {
         ws_req.description = "Exemplo de conexão WebSocket ao vivo".to_string();
         demo_col.requests.push(ws_req);
 
-        let mut env_local = Environment::new("Desenvolvimento Local");
-        env_local.variables = vec![
-            EnvVariable::new("baseUrl", "http://localhost:8080"),
-            EnvVariable::new("token", "meu-token-local"),
-        ];
-
-        let mut env_demo = Environment::new("JSONPlaceholder Demo");
-        env_demo.variables = vec![EnvVariable::new(
-            "baseUrl",
-            "https://jsonplaceholder.typicode.com",
-        )];
-        let demo_env_id = env_demo.id;
-
         Self {
             collections: vec![demo_col],
-            environments: vec![env_demo, env_local],
-            active_environment_id: Some(demo_env_id),
+            environments: Vec::new(),
+            active_environment_id: None,
             globals: vec![EnvVariable::new("appName", "Smeagol")],
             cookies: Vec::new(),
             history: Vec::new(),
