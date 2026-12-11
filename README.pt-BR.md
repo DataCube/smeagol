@@ -82,7 +82,7 @@ Clique em **`Carga`** em qualquer aba HTTP para disparar testes de stress direta
 
 ### Rodar o aplicativo
 ```bash
-git clone https://github.com/<seu-usuario>/smeagol.git
+git clone https://github.com/datacube/smeagol.git
 cd smeagol
 cargo run --release
 ```
