@@ -1,0 +1,15 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Smeagol
+GenericName=Local API Client
+GenericName[pt_BR]=Cliente de APIs Local
+Comment=Offline-first API client for HTTP, GraphQL, WebSocket, Load Testing, and OpenAPI
+Comment[pt_BR]=Cliente de APIs 100% local/offline para HTTP, GraphQL, WebSocket, Carga e OpenAPI
+Exec=smeagol
+Icon=smeagol
+Terminal=false
+Categories=Development;WebDevelopment;
+Keywords=api;rest;http;postman;openapi;yaml;json;graphql;websocket;
+StartupNotify=true
+StartupWMClass=smeagol

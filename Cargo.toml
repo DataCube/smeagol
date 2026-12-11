@@ -23,6 +23,9 @@ GraphQL, WebSocket ao vivo, Teste de Carga integrado e importação/exportação
 OpenAPI 3.0/3.1 (YAML/JSON), Swagger 2.0, Postman Collection v2.1 e cURL."""
 assets = [
     ["target/release/smeagol", "usr/bin/", "755"],
+    ["assets/smeagol.desktop", "usr/share/applications/", "644"],
+    ["assets/smeagol.png", "usr/share/icons/hicolor/256x256/apps/smeagol.png", "644"],
+    ["assets/smeagol.svg", "usr/share/icons/hicolor/scalable/apps/smeagol.svg", "644"],
     ["README.md", "usr/share/doc/smeagol/README.md", "644"],
 ]
 

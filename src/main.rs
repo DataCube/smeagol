@@ -1,4 +1,7 @@
 use smeagol::ui::SmeagolApp;
+use std::sync::Arc;
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/smeagol.png");
 
 fn main() -> eframe::Result {
     // Install aws-lc-rs as the default rustls CryptoProvider (shared by reqwest & tokio-tungstenite)
@@ -9,11 +12,18 @@ fn main() -> eframe::Result {
         .build()
         .expect("Falha ao inicializar runtime Tokio");
 
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_app_id("smeagol")
+        .with_title("Smeagol — Cliente de APIs Local (Offline)")
+        .with_inner_size([1360.0, 840.0])
+        .with_min_inner_size([880.0, 560.0]);
+
+    if let Ok(icon) = eframe::icon_data::from_png_bytes(APP_ICON_PNG) {
+        viewport = viewport.with_icon(Arc::new(icon));
+    }
+
     let native_options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Smeagol — Cliente de APIs Local (Offline)")
-            .with_inner_size([1360.0, 840.0])
-            .with_min_inner_size([880.0, 560.0]),
+        viewport,
         ..Default::default()
     };
 

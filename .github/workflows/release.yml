@@ -62,6 +62,7 @@ jobs:
           mkdir -p "${STAGE}"
           cp target/release/smeagol "${STAGE}/smeagol"
           cp README.md README.pt-BR.md "${STAGE}/"
+          cp assets/smeagol.desktop assets/smeagol.png assets/smeagol.svg "${STAGE}/"
           tar -czf "dist/${STAGE}.tar.gz" "${STAGE}"
 
           # Debian/Ubuntu x86_64 .deb
@@ -168,13 +169,21 @@ jobs:
 
             cargo build --release --locked
 
-            # Stage binary in /usr/local/bin
+            # Stage binary, .desktop entry and hicolor icons in /usr/local
             rm -rf stage dist
-            mkdir -p stage/usr/local/bin dist
+            mkdir -p \
+              stage/usr/local/bin \
+              stage/usr/local/share/applications \
+              stage/usr/local/share/icons/hicolor/256x256/apps \
+              stage/usr/local/share/icons/hicolor/scalable/apps \
+              dist
             install -m 755 target/release/smeagol stage/usr/local/bin/smeagol
             strip stage/usr/local/bin/smeagol || true
+            install -m 644 assets/smeagol.desktop stage/usr/local/share/applications/smeagol.desktop
+            install -m 644 assets/smeagol.png stage/usr/local/share/icons/hicolor/256x256/apps/smeagol.png
+            install -m 644 assets/smeagol.svg stage/usr/local/share/icons/hicolor/scalable/apps/smeagol.svg
 
-            # Generate +MANIFEST and plist dynamically with tag version
+            # Generate +MANIFEST and plist dynamically with tag version + desktop/icon cache hooks
             ABI="$(pkg config ABI)"
             cat > +MANIFEST <<EOF
             name: "smeagol"
@@ -188,9 +197,18 @@ jobs:
             licenselogic: "single"
             licenses: ["MIT"]
             desc: "Smeagol is a fast, 100% local/offline API client (Postman alternative without cloud) written in Rust with egui. Supports HTTP, GraphQL, WebSocket, Load Testing, and OpenAPI YAML/JSON import/export."
+            scripts: {
+              post-install: "if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/local/share/applications || true; fi; if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -f /usr/local/share/icons/hicolor || true; fi",
+              post-deinstall: "if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/local/share/applications || true; fi; if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q -f /usr/local/share/icons/hicolor || true; fi"
+            }
             EOF
 
-            printf 'bin/smeagol\n' > plist
+            cat > plist <<EOF
+            bin/smeagol
+            share/applications/smeagol.desktop
+            share/icons/hicolor/256x256/apps/smeagol.png
+            share/icons/hicolor/scalable/apps/smeagol.svg
+            EOF
 
             pkg create -M +MANIFEST -p plist -r stage -o dist
             mv "dist/smeagol-${VERSION}.pkg" "dist/smeagol-${TAG}-x86_64-unknown-freebsd.pkg"
