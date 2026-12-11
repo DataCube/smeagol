@@ -294,3 +294,30 @@ fn make_search_text(key: Option<&str>, val_repr: &str) -> String {
         None => val_repr.to_lowercase(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_preserves_original_json_key_order() {
+        let raw = r#"{"status":true,"message":"ok","nested":{"zeta":1,"alpha":2},"paid":true}"#;
+        let doc = JsonTreeDoc::parse(raw).expect("valid JSON");
+
+        let top_level_keys: Vec<&str> = doc
+            .lines
+            .iter()
+            .filter(|l| l.indent == 1)
+            .filter_map(|l| l.key.as_deref())
+            .collect();
+        assert_eq!(top_level_keys, vec!["status", "message", "nested", "paid"]);
+
+        let nested_keys: Vec<&str> = doc
+            .lines
+            .iter()
+            .filter(|l| l.indent == 2)
+            .filter_map(|l| l.key.as_deref())
+            .collect();
+        assert_eq!(nested_keys, vec!["zeta", "alpha"]);
+    }
+}

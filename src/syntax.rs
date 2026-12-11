@@ -130,4 +130,14 @@ mod tests {
         let job = highlight_json(tricky, true, 12.0);
         assert!(!job.text.is_empty());
     }
+
+    #[test]
+    fn try_pretty_json_preserves_key_order() {
+        let raw = r#"{"status":true,"message":"ok","paid":true}"#;
+        let pretty = try_pretty_json(raw).expect("valid JSON");
+        let status_pos = pretty.find("\"status\"").expect("status key");
+        let message_pos = pretty.find("\"message\"").expect("message key");
+        let paid_pos = pretty.find("\"paid\"").expect("paid key");
+        assert!(status_pos < message_pos && message_pos < paid_pos);
+    }
 }
