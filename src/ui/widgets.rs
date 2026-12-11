@@ -1,0 +1,632 @@
+use crate::models::{HttpMethod, KeyValue};
+use crate::ui::theme::{ACCENT_ORANGE, Palette, method_color, tint_bg};
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Frame, Layout, Margin, Rect, Response, RichText,
+    Sense, Stroke, Ui, pos2, vec2,
+};
+
+/// Draws a crisp geometric Smeagol ring emblem using egui's Painter (zero emoji dependencies).
+pub fn paint_brand_mark(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let painter = ui.painter();
+    let center = rect.center();
+    let r = size * 0.44;
+    painter.circle_filled(
+        center,
+        r,
+        Color32::from_rgba_unmultiplied(255, 108, 55, 36),
+    );
+    painter.circle_stroke(center, r * 0.72, Stroke::new(2.2, ACCENT_ORANGE));
+    painter.circle_filled(pos2(center.x + r * 0.42, center.y - r * 0.42), 2.3, ACCENT_ORANGE);
+}
+
+/// Crisp vector Copy icon button (standard overlapping-documents glyph).
+pub fn icon_copy_button(ui: &mut Ui, palette: Palette) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let bg = if resp.is_pointer_button_down_on() {
+            palette.border
+        } else if resp.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        let border = if resp.hovered() {
+            palette.border_strong
+        } else {
+            palette.border
+        };
+        let fg = if resp.hovered() {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
+
+        p.rect_filled(rect, CornerRadius::same(5), bg);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let c = rect.center();
+        let stroke = Stroke::new(1.35, fg);
+        // Front rectangle (bottom-right)
+        let front = Rect::from_min_size(pos2(c.x - 2.5, c.y - 2.5), vec2(8.0, 9.5));
+        p.rect_stroke(front, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        // Back rectangle L-shape (top-left)
+        let bx0 = c.x - 5.5;
+        let by0 = c.y - 5.5;
+        let bx1 = bx0 + 8.0;
+        let by1 = by0 + 9.5;
+        p.line_segment([pos2(bx0, by1 - 2.0), pos2(bx0, by0)], stroke);
+        p.line_segment([pos2(bx0, by0), pos2(bx1 - 2.0, by0)], stroke);
+    }
+    resp
+}
+
+/// Crisp vector Save icon button (standard floppy-disk glyph).
+pub fn icon_save_button(ui: &mut Ui, palette: Palette) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let bg = if resp.is_pointer_button_down_on() {
+            palette.border
+        } else if resp.hovered() {
+            palette.surface_hover
+        } else {
+            palette.surface
+        };
+        let border = if resp.hovered() {
+            palette.border_strong
+        } else {
+            palette.border
+        };
+        let fg = if resp.hovered() {
+            palette.text_primary
+        } else {
+            palette.text_secondary
+        };
+
+        p.rect_filled(rect, CornerRadius::same(5), bg);
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.0, border),
+            egui::StrokeKind::Inside,
+        );
+
+        let c = rect.center();
+        let stroke = Stroke::new(1.35, fg);
+        let x0 = c.x - 6.0;
+        let y0 = c.y - 6.0;
+        let x1 = c.x + 6.0;
+        let y1 = c.y + 6.0;
+        let cut = 3.0;
+
+        // Outer floppy outline with top-right chamfered corner
+        let outline = vec![
+            pos2(x0, y0),
+            pos2(x1 - cut, y0),
+            pos2(x1, y0 + cut),
+            pos2(x1, y1),
+            pos2(x0, y1),
+        ];
+        p.add(egui::Shape::closed_line(outline, stroke));
+
+        // Top shutter slot
+        let top_slot = Rect::from_min_max(pos2(x0 + 2.5, y0), pos2(x1 - 4.0, y0 + 4.0));
+        p.rect_stroke(
+            top_slot,
+            CornerRadius::ZERO,
+            Stroke::new(1.15, fg),
+            egui::StrokeKind::Inside,
+        );
+
+        // Bottom label area
+        let bot_label = Rect::from_min_max(pos2(x0 + 2.5, y1 - 4.5), pos2(x1 - 2.5, y1));
+        p.rect_stroke(
+            bot_label,
+            CornerRadius::ZERO,
+            Stroke::new(1.15, fg),
+            egui::StrokeKind::Inside,
+        );
+    }
+    resp
+}
+
+/// Renders a uniform-width tinted pill badge (used for HTTP methods, COL, status codes, etc.).
+pub fn badge_pill(ui: &mut Ui, text: &str, color: Color32, dark: bool, min_width: f32) -> Response {
+    let font = FontId::monospace(10.5);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font, color);
+    let desired = vec2((galley.size().x + 12.0).max(min_width), 19.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::hover());
+
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect_filled(rect, CornerRadius::same(4), tint_bg(color, dark));
+        p.rect_stroke(
+            rect,
+            CornerRadius::same(4),
+            Stroke::new(
+                0.75,
+                Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 80),
+            ),
+            egui::StrokeKind::Inside,
+        );
+        p.galley(
+            pos2(
+                rect.center().x - galley.size().x * 0.5,
+                rect.center().y - galley.size().y * 0.5,
+            ),
+            galley,
+            color,
+        );
+    }
+    resp
+}
+
+pub fn method_pill(ui: &mut Ui, method: &HttpMethod, dark: bool) -> Response {
+    badge_pill(ui, method.short_label(), method_color(method), dark, 40.0)
+}
+
+/// Postman-style underline tab with 2px orange bottom bar and optional count badge or activity dot.
+pub fn underline_tab(
+    ui: &mut Ui,
+    selected: bool,
+    label: &str,
+    count: Option<usize>,
+    show_dot: bool,
+    palette: Palette,
+) -> Response {
+    let text_color = if selected {
+        palette.text_primary
+    } else {
+        palette.text_muted
+    };
+
+    let full_text = match count {
+        Some(n) if n > 0 => format!("{label}  {n}"),
+        _ => label.to_string(),
+    };
+
+    let font = FontId::proportional(12.5);
+    let galley = ui.painter().layout_no_wrap(full_text, font, text_color);
+    let dot_extra = if show_dot { 10.0 } else { 0.0 };
+    let desired = vec2(galley.size().x + 16.0 + dot_extra, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if resp.hovered() && !selected {
+            p.rect_filled(
+                rect.shrink2(vec2(1.0, 2.0)),
+                CornerRadius::same(5),
+                palette.surface_hover,
+            );
+        }
+
+        let draw_color = if selected || resp.hovered() {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
+        let galley = ui.painter().layout_no_wrap(
+            match count {
+                Some(n) if n > 0 => format!("{label}"),
+                _ => label.to_string(),
+            },
+            FontId::proportional(12.5),
+            draw_color,
+        );
+
+        let mut cursor_x = rect.left() + 8.0;
+        let text_y = rect.center().y - galley.size().y * 0.5 - 1.0;
+        let text_w = galley.size().x;
+        p.galley(pos2(cursor_x, text_y), galley, draw_color);
+        cursor_x += text_w;
+
+        if let Some(n) = count.filter(|&n| n > 0) {
+            let num_str = n.to_string();
+            let num_galley = ui.painter().layout_no_wrap(
+                num_str,
+                FontId::monospace(10.0),
+                if selected { ACCENT_ORANGE } else { palette.text_secondary },
+            );
+            let pill_rect = Rect::from_min_size(
+                pos2(cursor_x + 5.0, rect.center().y - 8.5),
+                vec2((num_galley.size().x + 8.0).max(16.0), 15.0),
+            );
+            p.rect_filled(
+                pill_rect,
+                CornerRadius::same(8),
+                if selected {
+                    tint_bg(ACCENT_ORANGE, palette.dark)
+                } else {
+                    palette.surface
+                },
+            );
+            p.galley(
+                pos2(
+                    pill_rect.center().x - num_galley.size().x * 0.5,
+                    pill_rect.center().y - num_galley.size().y * 0.5,
+                ),
+                num_galley,
+                if selected { ACCENT_ORANGE } else { palette.text_secondary },
+            );
+        } else if show_dot {
+            p.circle_filled(pos2(cursor_x + 7.0, rect.center().y - 1.0), 3.0, ACCENT_ORANGE);
+        }
+
+        if selected {
+            let line_rect = Rect::from_min_max(
+                pos2(rect.left() + 4.0, rect.bottom() - 2.2),
+                pos2(rect.right() - 4.0, rect.bottom()),
+            );
+            p.rect_filled(line_rect, CornerRadius::same(1), ACCENT_ORANGE);
+        }
+    }
+
+    resp
+}
+
+/// Clean segmented pill button (used for sidebar switcher and Pretty/Raw toggle).
+pub fn segmented_button(
+    ui: &mut Ui,
+    selected: bool,
+    label: &str,
+    width: f32,
+    palette: Palette,
+) -> Response {
+    let desired = vec2(width, 26.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
+
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let bg = if selected {
+            palette.surface
+        } else if resp.hovered() {
+            palette.surface_hover
+        } else {
+            Color32::TRANSPARENT
+        };
+        if bg != Color32::TRANSPARENT {
+            p.rect_filled(rect, CornerRadius::same(5), bg);
+        }
+        if selected {
+            p.rect_stroke(
+                rect,
+                CornerRadius::same(5),
+                Stroke::new(1.0, palette.border_strong),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let color = if selected {
+            palette.text_primary
+        } else {
+            palette.text_muted
+        };
+        p.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.0),
+            color,
+        );
+    }
+
+    resp
+}
+
+/// Elevated surface card with subtle 1px hairline border.
+pub fn surface_card(palette: Palette) -> Frame {
+    Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::same(12))
+}
+
+/// Recessed code editor / response container with crisp hairline border.
+pub fn code_frame(palette: Palette) -> Frame {
+    Frame::new()
+        .fill(palette.code_bg)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::same(8))
+}
+
+/// Calm, centered empty state.
+pub fn empty_state(ui: &mut Ui, palette: Palette, title: &str, subtitle: &str) {
+    ui.centered_and_justified(|ui| {
+        ui.vertical_centered(|ui| {
+            ui.add_space(12.0);
+            ui.label(
+                RichText::new(title)
+                    .size(14.0)
+                    .strong()
+                    .color(palette.text_secondary),
+            );
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(subtitle)
+                    .size(12.0)
+                    .color(palette.text_muted),
+            );
+        });
+    });
+}
+
+/// Small metric chip for response time, size, HTTP version, etc.
+pub fn metric_chip(ui: &mut Ui, label: &str, value: &str, palette: Palette) {
+    Frame::new()
+        .fill(palette.surface)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(5))
+        .inner_margin(Margin::symmetric(8, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.label(RichText::new(label).size(11.0).color(palette.text_muted));
+                ui.label(
+                    RichText::new(value)
+                        .size(11.5)
+                        .strong()
+                        .monospace()
+                        .color(palette.text_primary),
+                );
+            });
+        });
+}
+
+/// Responsive edge-to-edge Key/Value/Description table that adapts to any pane width.
+pub fn show_responsive_kv_table(
+    ui: &mut Ui,
+    id_prefix: &str,
+    items: &mut Vec<KeyValue>,
+    allow_delete: bool,
+    palette: Palette,
+) -> bool {
+    let mut changed = false;
+    let mut remove_idx: Option<usize> = None;
+
+    let outer_w = ui.available_width().max(320.0);
+    let inner_w = (outer_w - 18.0).max(300.0);
+    let spacing_x = 6.0;
+    let check_w = 22.0;
+    let del_w = if allow_delete { 24.0 } else { 0.0 };
+    let num_gaps = if allow_delete { 4.0 } else { 3.0 };
+    let flex = (inner_w - check_w - del_w - spacing_x * num_gaps).max(210.0);
+    let key_w = (flex * 0.28).floor().max(80.0);
+    let val_w = (flex * 0.44).floor().max(100.0);
+    let desc_w = (flex - key_w - val_w).floor().max(60.0);
+
+    Frame::new()
+        .fill(palette.code_bg)
+        .stroke(Stroke::new(1.0, palette.border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::ZERO)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+
+            // Header strip (flush edge-to-edge with body)
+            Frame::new()
+                .fill(palette.surface)
+                .corner_radius(CornerRadius {
+                    nw: 6,
+                    ne: 6,
+                    sw: 0,
+                    se: 0,
+                })
+                .inner_margin(Margin::symmetric(8, 6))
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = spacing_x;
+                        ui.add_space(check_w);
+                        ui.add_sized(
+                            [key_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("CHAVE")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        ui.add_sized(
+                            [val_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("VALOR")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        ui.add_sized(
+                            [desc_w, 16.0],
+                            egui::Label::new(
+                                RichText::new("DESCRIÇÃO")
+                                    .size(10.5)
+                                    .strong()
+                                    .color(palette.text_muted),
+                            ),
+                        );
+                        if allow_delete {
+                            ui.add_space(del_w);
+                        }
+                    });
+                });
+
+            // Crisp 1px divider between header and body
+            let (div_rect, _) = ui.allocate_exact_size(vec2(inner_w + 16.0, 1.0), Sense::hover());
+            ui.painter()
+                .rect_filled(div_rect, CornerRadius::ZERO, palette.border);
+
+            // Body strip
+            Frame::new()
+                .fill(palette.code_bg)
+                .corner_radius(CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 6,
+                    se: 6,
+                })
+                .inner_margin(Margin::symmetric(8, 7))
+                .show(ui, |ui| {
+                    ui.set_width(inner_w);
+                    ui.spacing_mut().item_spacing.y = 6.0;
+
+                    if items.is_empty() {
+                        ui.label(
+                            RichText::new(
+                                "Nenhum item adicionado ainda. Clique em '+ Adicionar' acima.",
+                            )
+                            .size(12.0)
+                            .color(palette.text_muted),
+                        );
+                        return;
+                    }
+
+                    ui.push_id(id_prefix, |ui| {
+                        for (idx, item) in items.iter_mut().enumerate() {
+                            ui.push_id(idx, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = spacing_x;
+                                    if ui
+                                        .add_sized([check_w, 24.0], egui::Checkbox::without_text(&mut item.enabled))
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [key_w, 24.0],
+                                            egui::TextEdit::singleline(&mut item.key)
+                                                .hint_text("chave")
+                                                .clip_text(true)
+                                                .font(egui::TextStyle::Monospace),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [val_w, 24.0],
+                                            egui::TextEdit::singleline(&mut item.value)
+                                                .hint_text("valor (suporta {{var}})")
+                                                .clip_text(true)
+                                                .font(egui::TextStyle::Monospace),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    if ui
+                                        .add_sized(
+                                            [desc_w, 24.0],
+                                            egui::TextEdit::singleline(&mut item.description)
+                                                .hint_text("descrição")
+                                                .clip_text(true),
+                                        )
+                                        .changed()
+                                    {
+                                        changed = true;
+                                    }
+                                    if allow_delete {
+                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                            if ui
+                                                .add_sized(
+                                                    [del_w, 24.0],
+                                                    egui::Button::new(
+                                                        RichText::new("×")
+                                                            .size(14.0)
+                                                            .color(palette.text_muted),
+                                                    )
+                                                    .frame(false),
+                                                )
+                                                .on_hover_text("Remover linha")
+                                                .clicked()
+                                            {
+                                                remove_idx = Some(idx);
+                                            }
+                                        });
+                                    }
+                                });
+                            });
+                        }
+                    });
+                });
+        });
+
+    if let Some(idx) = remove_idx {
+        items.remove(idx);
+        changed = true;
+    }
+
+    changed
+}
+
+/// Draggable splitter handle between two panes (vertical or horizontal).
+/// Returns updated split fraction clamped to `[min_frac, max_frac]`.
+pub fn splitter_handle(
+    ui: &mut Ui,
+    id_salt: &str,
+    vertical_layout: bool,
+    total_extent: f32,
+    fraction: &mut f32,
+    palette: Palette,
+) {
+    let thickness = 7.0;
+    let size = if vertical_layout {
+        vec2(ui.available_width(), thickness)
+    } else {
+        vec2(thickness, ui.available_height())
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::drag());
+    let resp = resp.on_hover_cursor(if vertical_layout {
+        egui::CursorIcon::ResizeVertical
+    } else {
+        egui::CursorIcon::ResizeHorizontal
+    });
+
+    if resp.dragged() && total_extent > 100.0 {
+        let delta = if vertical_layout {
+            resp.drag_delta().y
+        } else {
+            resp.drag_delta().x
+        };
+        *fraction = (*fraction + delta / total_extent).clamp(0.22, 0.78);
+    }
+
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let line_color = if resp.dragged() || resp.hovered() {
+            ACCENT_ORANGE
+        } else {
+            palette.border
+        };
+
+        if vertical_layout {
+            let y = rect.center().y;
+            p.line_segment(
+                [pos2(rect.left(), y), pos2(rect.right(), y)],
+                Stroke::new(if resp.hovered() || resp.dragged() { 2.0 } else { 1.0 }, line_color),
+            );
+            // Center grip pill
+            let grip = Rect::from_center_size(rect.center(), vec2(36.0, 3.0));
+            p.rect_filled(grip, CornerRadius::same(2), line_color);
+        } else {
+            let x = rect.center().x;
+            p.line_segment(
+                [pos2(x, rect.top()), pos2(x, rect.bottom())],
+                Stroke::new(if resp.hovered() || resp.dragged() { 2.0 } else { 1.0 }, line_color),
+            );
+            let grip = Rect::from_center_size(rect.center(), vec2(3.0, 36.0));
+            p.rect_filled(grip, CornerRadius::same(2), line_color);
+        }
+    }
+    let _ = id_salt;
+}

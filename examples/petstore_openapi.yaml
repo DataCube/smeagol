@@ -1,0 +1,120 @@
+openapi: 3.0.3
+info:
+  title: Petstore Local API
+  version: 1.0.0
+  description: Exemplo de especificação OpenAPI 3.0 em YAML para testar importação no Smeagol
+servers:
+  - url: http://localhost:8080/api/v1
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Pet:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Thor
+        species:
+          type: string
+          enum: [dog, cat, bird]
+        age:
+          type: integer
+          example: 3
+        vaccinated:
+          type: boolean
+          example: true
+security:
+  - bearerAuth: []
+paths:
+  /pets:
+    get:
+      tags: [Pets]
+      summary: Listar pets
+      parameters:
+        - name: limit
+          in: query
+          required: true
+          description: Quantidade máxima de resultados
+          schema:
+            type: integer
+            default: 10
+        - name: X-Trace-Id
+          in: header
+          schema:
+            type: string
+            example: trace-123
+      responses:
+        '200':
+          description: Lista de pets
+    post:
+      tags: [Pets]
+      summary: Cadastrar pet
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Pet'
+      responses:
+        '201':
+          description: Pet criado
+  /pets/{petId}:
+    parameters:
+      - name: petId
+        in: path
+        required: true
+        schema:
+          type: integer
+          example: 42
+    get:
+      tags: [Pets]
+      summary: Buscar pet por ID
+      responses:
+        '200':
+          description: Detalhes do pet
+    patch:
+      tags: [Pets]
+      summary: Atualizar pet parcialmente
+      requestBody:
+        content:
+          application/json:
+            example:
+              age: 4
+      responses:
+        '200':
+          description: Pet atualizado
+    delete:
+      tags: [Pets]
+      summary: Remover pet
+      responses:
+        '204':
+          description: Removido
+  /pets/{petId}/photo:
+    post:
+      tags: [Uploads]
+      summary: Enviar foto do pet (multipart)
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: integer
+            example: 42
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                caption:
+                  type: string
+                  example: Foto no parque
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '200':
+          description: Upload concluído

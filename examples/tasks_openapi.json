@@ -1,0 +1,75 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Tasks API (OpenAPI JSON)",
+    "version": "1.0.0",
+    "description": "Exemplo OpenAPI 3.0 em formato JSON para testar importação e exportação no Smeagol"
+  },
+  "servers": [
+    {
+      "url": "https://jsonplaceholder.typicode.com"
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "apiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-API-Key"
+      }
+    }
+  },
+  "paths": {
+    "/todos": {
+      "get": {
+        "tags": ["Tarefas"],
+        "summary": "Listar tarefas",
+        "parameters": [
+          {
+            "name": "_limit",
+            "in": "query",
+            "required": true,
+            "schema": { "type": "integer", "example": 5 }
+          }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      },
+      "post": {
+        "tags": ["Tarefas"],
+        "summary": "Criar tarefa",
+        "security": [{ "apiKeyAuth": [] }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": { "type": "string", "example": "Testar Smeagol" },
+                  "completed": { "type": "boolean", "example": false },
+                  "userId": { "type": "integer", "example": 1 }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "Created" } }
+      }
+    },
+    "/todos/{id}": {
+      "get": {
+        "tags": ["Tarefas"],
+        "summary": "Detalhar tarefa",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": { "type": "integer", "example": 1 }
+          }
+        ],
+        "responses": { "200": { "description": "OK" } }
+      }
+    }
+  }
+}
