@@ -82,7 +82,7 @@ Click **`Carga`** on any HTTP request tab to run high-concurrency load tests dir
 
 ### Run
 ```bash
-git clone https://github.com/<your-username>/smeagol.git
+git clone https://github.com/datacube/smeagol.git
 cd smeagol
 cargo run --release
 ```
