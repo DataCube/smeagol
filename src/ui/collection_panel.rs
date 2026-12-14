@@ -2,10 +2,10 @@ use crate::i18n::{is_pt, tr};
 use crate::models::{ApiKeyLocation, AuthConfig, Collection, CollectionVariable, Folder, KeyValue};
 use crate::ui::request_panel::show_auth_fields;
 use crate::ui::theme::{ACCENT_ORANGE, COLLECTION_TEAL, Palette, WARN_AMBER};
-use crate::ui::widgets::{
-    badge_pill, show_responsive_kv_table, surface_card, underline_tab,
+use crate::ui::widgets::{badge_pill, show_responsive_kv_table, surface_card, underline_tab};
+use egui::{
+    Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, vec2,
 };
-use egui::{Align, Color32, CornerRadius, Frame, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use std::collections::HashSet;
 
 pub const COLLECTION_BADGE_COLOR: Color32 = COLLECTION_TEAL;
@@ -276,9 +276,7 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
                         .color(palette.text_secondary),
                 );
                 if ui
-                    .add(
-                        egui::TextEdit::singleline(&mut collection.name).desired_width(field_w),
-                    )
+                    .add(egui::TextEdit::singleline(&mut collection.name).desired_width(field_w))
                     .changed()
                 {
                     changed = true;
@@ -336,8 +334,8 @@ fn show_overview_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette)
         ui.add_space(8.0);
         ui.label(
             RichText::new(tr(
-                "All changes are automatically saved to disk (100% local, no cloud).",
-                "Todas as alterações são salvas automaticamente em disco (100% local, sem nuvem).",
+                "Changes apply after Save (Ctrl+S). Stored 100% locally, no cloud.",
+                "As alterações valem após Salvar (Ctrl+S). Armazenado 100% local, sem nuvem.",
             ))
             .size(11.5)
             .color(palette.text_muted),
@@ -471,11 +469,7 @@ fn show_collection_auth_tab(
     (changed, apply_all)
 }
 
-fn show_collection_headers_tab(
-    ui: &mut Ui,
-    collection: &mut Collection,
-    palette: Palette,
-) -> bool {
+fn show_collection_headers_tab(ui: &mut Ui, collection: &mut Collection, palette: Palette) -> bool {
     let mut changed = false;
 
     ui.horizontal(|ui| {

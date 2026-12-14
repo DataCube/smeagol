@@ -248,17 +248,17 @@ pub fn show_load_test_modal(
             }
         }
 
-            // Results Dashboard
-            if let Some(rep) = &state.report {
-                ui.add_space(10.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("load_test_report_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        show_load_test_report(ui, rep, palette);
-                    });
-            }
-        });
+        // Results Dashboard
+        if let Some(rep) = &state.report {
+            ui.add_space(10.0);
+            egui::ScrollArea::vertical()
+                .id_salt("load_test_report_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    show_load_test_report(ui, rep, palette);
+                });
+        }
+    });
 
     state.open = is_open;
     action
@@ -290,7 +290,10 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
         kpi_card(
             &mut cols[1],
             tr("SUCCESS (2xx/3xx)", "SUCESSO (2xx/3xx)"),
-            &format!("{:.1}% ({}/{})", success_pct, rep.succeeded_2xx_3xx, rep.completed),
+            &format!(
+                "{:.1}% ({}/{})",
+                success_pct, rep.succeeded_2xx_3xx, rep.completed
+            ),
             success_color,
             palette,
         );
@@ -304,7 +307,11 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
         kpi_card(
             &mut cols[3],
             tr("DATA RECEIVED", "DADOS RECEBIDOS"),
-            &format!("{} ({:.2} MB/s)", format_bytes(rep.total_bytes), rep.mb_per_sec),
+            &format!(
+                "{} ({:.2} MB/s)",
+                format_bytes(rep.total_bytes),
+                rep.mb_per_sec
+            ),
             palette.text_primary,
             palette,
         );
@@ -402,7 +409,13 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
             );
             ui.add_space(4.0);
 
-            let max_bucket = rep.histogram.iter().map(|(_, c)| *c).max().unwrap_or(1).max(1);
+            let max_bucket = rep
+                .histogram
+                .iter()
+                .map(|(_, c)| *c)
+                .max()
+                .unwrap_or(1)
+                .max(1);
             let bar_max_w = (ui.available_width() - 210.0).max(120.0);
 
             for (label, count) in &rep.histogram {
@@ -423,13 +436,9 @@ fn show_load_test_report(ui: &mut Ui, rep: &LoadTestReport, palette: Palette) {
                         .rect_filled(bar_rect, CornerRadius::same(3), palette.code_bg);
                     if *count > 0 {
                         let fill_w = (bar_max_w * ratio).max(3.0);
-                        let fill_rect =
-                            egui::Rect::from_min_size(bar_rect.min, vec2(fill_w, 14.0));
-                        ui.painter().rect_filled(
-                            fill_rect,
-                            CornerRadius::same(3),
-                            ACCENT_ORANGE,
-                        );
+                        let fill_rect = egui::Rect::from_min_size(bar_rect.min, vec2(fill_w, 14.0));
+                        ui.painter()
+                            .rect_filled(fill_rect, CornerRadius::same(3), ACCENT_ORANGE);
                     }
                     ui.label(
                         RichText::new(count.to_string())

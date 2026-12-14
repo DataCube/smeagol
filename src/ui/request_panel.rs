@@ -81,9 +81,7 @@ pub fn show_request_panel(
                 egui::ScrollArea::horizontal()
                     .id_salt(("req_breadcrumb_scroll", req.id))
                     .auto_shrink([false, true])
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                    )
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -105,11 +103,7 @@ pub fn show_request_panel(
                                 {
                                     action = RequestBarAction::Save;
                                 }
-                                ui.label(
-                                    RichText::new(">")
-                                        .size(11.0)
-                                        .color(palette.text_muted),
-                                );
+                                ui.label(RichText::new(">").size(11.0).color(palette.text_muted));
                             } else {
                                 let col_id = breadcrumb[0].id;
                                 let mut folder_chain = Vec::new();
@@ -163,9 +157,7 @@ pub fn show_request_panel(
                                         }
                                     }
                                     ui.label(
-                                        RichText::new(">")
-                                            .size(11.0)
-                                            .color(palette.text_muted),
+                                        RichText::new(">").size(11.0).color(palette.text_muted),
                                     );
                                 }
                             }
@@ -574,10 +566,7 @@ fn show_headers_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette
                 ("Content-Type", "application/json"),
                 ("Accept", "application/json"),
                 ("Cache-Control", "no-cache"),
-                (
-                    "Accept-Language",
-                    tr("en-US,en;q=0.9", "pt-BR,pt;q=0.9"),
-                ),
+                ("Accept-Language", tr("en-US,en;q=0.9", "pt-BR,pt;q=0.9")),
                 ("X-Requested-With", "XMLHttpRequest"),
             ];
             for (k, v) in presets {
@@ -864,7 +853,9 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
                 });
 
             if req.body.raw_type == RawContentType::Json
-                && ui.small_button(tr("Format JSON", "Formatar JSON")).clicked()
+                && ui
+                    .small_button(tr("Format JSON", "Formatar JSON"))
+                    .clicked()
             {
                 if let Some(pretty) = try_pretty_json(&req.body.raw_content) {
                     req.body.raw_content = pretty;
@@ -918,7 +909,7 @@ fn show_body_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: P
             let dark_mode = palette.dark;
             let mut layouter = move |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap_width: f32| {
                 let mut job = if is_json {
-                    highlight_json(buf.as_str(), dark_mode, 12.5)
+                    cached_highlight_json(ui.ctx(), buf.as_str(), dark_mode)
                 } else {
                     egui::text::LayoutJob::simple(
                         buf.as_str().to_string(),
@@ -1274,7 +1265,10 @@ fn show_tests_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palette: 
                             needs_target,
                             egui::TextEdit::singleline(&mut a.target)
                                 .hint_text(if needs_target {
-                                    tr("e.g. content-type or data.id", "ex: content-type ou data.id")
+                                    tr(
+                                        "e.g. content-type or data.id",
+                                        "ex: content-type ou data.id",
+                                    )
                                 } else {
                                     "-"
                                 })
@@ -1357,7 +1351,9 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                     if req.settings.follow_redirects {
                         ui.label(RichText::new(tr("Max:", "Máx:")).color(palette.text_muted));
                         if ui
-                            .add(egui::DragValue::new(&mut req.settings.max_redirects).range(1..=50))
+                            .add(
+                                egui::DragValue::new(&mut req.settings.max_redirects).range(1..=50),
+                            )
                             .changed()
                         {
                             *dirty = true;
@@ -1426,4 +1422,18 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
                 ui.end_row();
             });
     });
+}
+
+/// JSON highlighting memoized per frame: the body editor re-runs its layouter on every repaint
+/// (each keystroke anywhere in the window), so large bodies are only re-tokenized when they change.
+fn cached_highlight_json(ctx: &egui::Context, text: &str, dark_mode: bool) -> egui::text::LayoutJob {
+    #[derive(Default)]
+    struct Highlighter;
+    impl egui::cache::ComputerMut<(&str, bool), egui::text::LayoutJob> for Highlighter {
+        fn compute(&mut self, (text, dark): (&str, bool)) -> egui::text::LayoutJob {
+            highlight_json(text, dark, 12.5)
+        }
+    }
+    type Cache = egui::cache::FrameCache<egui::text::LayoutJob, Highlighter>;
+    ctx.memory_mut(|m| m.caches.cache::<Cache>().get((text, dark_mode)).clone())
 }

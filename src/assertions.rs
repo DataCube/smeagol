@@ -90,7 +90,9 @@ fn evaluate_one(
                 .iter()
                 .find(|(k, _)| k.eq_ignore_ascii_case(target.trim()));
             let passed = found
-                .map(|(_, v)| v.eq_ignore_ascii_case(expected.trim()) || v.contains(expected.trim()))
+                .map(|(_, v)| {
+                    v.eq_ignore_ascii_case(expected.trim()) || v.contains(expected.trim())
+                })
                 .unwrap_or(false);
             AssertionResult {
                 passed,

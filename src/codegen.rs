@@ -1,6 +1,4 @@
-use crate::models::{
-    ApiKeyLocation, ApiRequest, AuthConfig, BodyMode, FormFieldKind, KeyValue,
-};
+use crate::models::{ApiKeyLocation, ApiRequest, AuthConfig, BodyMode, FormFieldKind, KeyValue};
 use crate::variables::{apply_path_params, interpolate};
 use base64::Engine as _;
 use serde_json::{Value, json};
@@ -176,7 +174,11 @@ fn build_resolved_url(
 
     // Fallback: preserve template syntax cleanly
     let base = if !req.query_params.is_empty() {
-        with_path.split('?').next().unwrap_or(&with_path).to_string()
+        with_path
+            .split('?')
+            .next()
+            .unwrap_or(&with_path)
+            .to_string()
     } else {
         with_path
     };
@@ -269,7 +271,11 @@ fn resolve_request(
             if !has_header_ci(&headers, "Authorization") {
                 let t = sanitize_header_part(&maybe_interpolate(token, vars, resolve_vars));
                 let p = sanitize_header_part(&maybe_interpolate(header_prefix, vars, resolve_vars));
-                let prefix = if p.trim().is_empty() { "Bearer" } else { p.trim() };
+                let prefix = if p.trim().is_empty() {
+                    "Bearer"
+                } else {
+                    p.trim()
+                };
                 headers.push(("Authorization".to_string(), format!("{prefix} {t}")));
             }
         }
@@ -333,8 +339,7 @@ fn resolve_request(
         BodyMode::GraphQl => {
             let query = maybe_interpolate(&req.body.graphql_query, vars, resolve_vars);
             let vars_raw = maybe_interpolate(&req.body.graphql_variables, vars, resolve_vars);
-            let vars_json: Value =
-                serde_json::from_str(&vars_raw).unwrap_or_else(|_| json!({}));
+            let vars_json: Value = serde_json::from_str(&vars_raw).unwrap_or_else(|_| json!({}));
             let payload = serde_json::to_string_pretty(&json!({
                 "query": query,
                 "variables": vars_json
@@ -477,7 +482,10 @@ fn gen_curl(r: &ResolvedRequest) -> String {
         }
         ResolvedBody::Binary(path) => {
             if !path.is_empty() {
-                parts.push(format!("--data-binary {}", shell_quote(&format!("@{path}"))));
+                parts.push(format!(
+                    "--data-binary {}",
+                    shell_quote(&format!("@{path}"))
+                ));
             }
         }
     }
@@ -536,7 +544,10 @@ fn gen_bash(r: &ResolvedRequest) -> String {
         }
         ResolvedBody::Binary(path) => {
             if !path.is_empty() {
-                parts.push(format!("--data-binary {}", shell_quote(&format!("@{path}"))));
+                parts.push(format!(
+                    "--data-binary {}",
+                    shell_quote(&format!("@{path}"))
+                ));
             }
         }
     }
@@ -786,7 +797,10 @@ fn gen_go(r: &ResolvedRequest) -> String {
 fn gen_php(r: &ResolvedRequest) -> String {
     let mut out = String::from("<?php\n\n$curl = curl_init();\n\n");
     out.push_str("curl_setopt_array($curl, [\n");
-    out.push_str(&format!("    CURLOPT_URL => {},\n", php_single_quote(&r.url)));
+    out.push_str(&format!(
+        "    CURLOPT_URL => {},\n",
+        php_single_quote(&r.url)
+    ));
     out.push_str("    CURLOPT_RETURNTRANSFER => true,\n");
     out.push_str(&format!("    CURLOPT_TIMEOUT => {},\n", r.timeout_secs));
     out.push_str(&format!(
@@ -883,7 +897,10 @@ fn gen_js_fetch(r: &ResolvedRequest) -> String {
     let body_var = match &r.body {
         ResolvedBody::None => None,
         ResolvedBody::Raw(content) => {
-            out.push_str(&format!("const body = {};\n\n", double_quote_escape(content)));
+            out.push_str(&format!(
+                "const body = {};\n\n",
+                double_quote_escape(content)
+            ));
             Some("body")
         }
         ResolvedBody::UrlEncoded(pairs) => {
@@ -921,7 +938,9 @@ fn gen_js_fetch(r: &ResolvedRequest) -> String {
             Some("body")
         }
         ResolvedBody::Binary(path) => {
-            out.push_str(&format!("// Arquivo binário: {path}\nconst body = fileBlob;\n\n"));
+            out.push_str(&format!(
+                "// Arquivo binário: {path}\nconst body = fileBlob;\n\n"
+            ));
             Some("body")
         }
     };
@@ -948,7 +967,9 @@ fn gen_js_fetch(r: &ResolvedRequest) -> String {
     if !r.follow_redirects {
         out.push_str("  redirect: \"manual\",\n");
     }
-    out.push_str("});\n\nconst text = await response.text();\nconsole.log(response.status, text);\n");
+    out.push_str(
+        "});\n\nconst text = await response.text();\nconsole.log(response.status, text);\n",
+    );
     out
 }
 
@@ -965,7 +986,10 @@ fn gen_node_axios(r: &ResolvedRequest) -> String {
     let data_expr = match &r.body {
         ResolvedBody::None => None,
         ResolvedBody::Raw(content) => {
-            out.push_str(&format!("const data = {};\n\n", double_quote_escape(content)));
+            out.push_str(&format!(
+                "const data = {};\n\n",
+                double_quote_escape(content)
+            ));
             Some("data")
         }
         ResolvedBody::UrlEncoded(pairs) => {
@@ -1081,7 +1105,10 @@ fn gen_rust_reqwest(r: &ResolvedRequest) -> String {
     match &r.body {
         ResolvedBody::None => {}
         ResolvedBody::Raw(content) => {
-            out.push_str(&format!("    req = req.body({});\n", double_quote_escape(content)));
+            out.push_str(&format!(
+                "    req = req.body({});\n",
+                double_quote_escape(content)
+            ));
         }
         ResolvedBody::UrlEncoded(pairs) => {
             out.push_str("    let params = [\n");
@@ -1135,7 +1162,9 @@ fn gen_java(r: &ResolvedRequest) -> String {
     let mut out = String::from(
         "import java.net.URI;\nimport java.net.http.HttpClient;\nimport java.net.http.HttpRequest;\nimport java.net.http.HttpResponse;\n\n",
     );
-    out.push_str("public class Main {\n    public static void main(String[] args) throws Exception {\n");
+    out.push_str(
+        "public class Main {\n    public static void main(String[] args) throws Exception {\n",
+    );
     out.push_str("        HttpClient client = HttpClient.newHttpClient();\n");
 
     let body_publisher = match &r.body {
@@ -1271,7 +1300,10 @@ fn gen_httpie(r: &ResolvedRequest) -> String {
     if let Some((u, p)) = &r.basic_auth {
         parts.push(format!("-a {}", shell_quote(&format!("{u}:{p}"))));
     }
-    if matches!(r.body, ResolvedBody::UrlEncoded(_) | ResolvedBody::Multipart(_)) {
+    if matches!(
+        r.body,
+        ResolvedBody::UrlEncoded(_) | ResolvedBody::Multipart(_)
+    ) {
         parts.push("--form".to_string());
     }
 
@@ -1285,7 +1317,11 @@ fn gen_httpie(r: &ResolvedRequest) -> String {
     match &r.body {
         ResolvedBody::None => {}
         ResolvedBody::Raw(content) => {
-            return format!("echo {} | \\\n  {}", shell_quote(content), parts.join(" \\\n  "));
+            return format!(
+                "echo {} | \\\n  {}",
+                shell_quote(content),
+                parts.join(" \\\n  ")
+            );
         }
         ResolvedBody::UrlEncoded(pairs) => {
             for (k, v) in pairs {
@@ -1354,7 +1390,10 @@ fn gen_raw_http(r: &ResolvedRequest) -> String {
     };
 
     if !body_str.is_empty() {
-        out.push_str(&format!("Content-Length: {}\n\n{body_str}\n", body_str.len()));
+        out.push_str(&format!(
+            "Content-Length: {}\n\n{body_str}\n",
+            body_str.len()
+        ));
     }
 
     out
@@ -1448,12 +1487,26 @@ mod tests {
         req.body.url_encoded = vec![KeyValue::new("grant_type", "client_credentials")];
 
         let vars = HashMap::new();
-        let bash = generate_code_snippet(CodeLanguage::Bash, &req, &vars, &AuthConfig::None, &[], true);
+        let bash = generate_code_snippet(
+            CodeLanguage::Bash,
+            &req,
+            &vars,
+            &AuthConfig::None,
+            &[],
+            true,
+        );
         assert!(bash.starts_with("#!/usr/bin/env bash"));
         assert!(bash.contains("-u 'admin:p@ss'"));
         assert!(bash.contains("--data-urlencode 'grant_type=client_credentials'"));
 
-        let php = generate_code_snippet(CodeLanguage::PhpCurl, &req, &vars, &AuthConfig::None, &[], true);
+        let php = generate_code_snippet(
+            CodeLanguage::PhpCurl,
+            &req,
+            &vars,
+            &AuthConfig::None,
+            &[],
+            true,
+        );
         assert!(php.contains("CURLOPT_USERPWD => 'admin:p@ss'"));
         assert!(php.contains("http_build_query"));
 
@@ -1467,7 +1520,14 @@ mod tests {
         );
         assert!(py.contains("auth=(\"admin\", \"p@ss\")"));
 
-        let go = generate_code_snippet(CodeLanguage::GoNetHttp, &req, &vars, &AuthConfig::None, &[], true);
+        let go = generate_code_snippet(
+            CodeLanguage::GoNetHttp,
+            &req,
+            &vars,
+            &AuthConfig::None,
+            &[],
+            true,
+        );
         assert!(go.contains("req.SetBasicAuth(\"admin\", \"p@ss\")"));
     }
 }

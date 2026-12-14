@@ -169,6 +169,36 @@ impl RequestTab {
 struct CollectionTab {
     collection_id: Uuid,
     sub_tab: CollectionSubTab,
+    /// Unsaved edits of the collection settings (name, auth, headers, variables...).
+    /// Applied to the workspace (and the sidebar) only on Save / Ctrl+S.
+    /// Its `folders` / `requests` are always empty outside of rendering.
+    draft: Option<Collection>,
+    dirty: bool,
+}
+
+/// Copy of a collection's settings without its folders/requests (cheap to clone).
+fn collection_settings_draft(col: &Collection) -> Collection {
+    Collection {
+        id: col.id,
+        name: col.name.clone(),
+        description: col.description.clone(),
+        base_url: col.base_url.clone(),
+        auth: col.auth.clone(),
+        headers: col.headers.clone(),
+        variables: col.variables.clone(),
+        folders: Vec::new(),
+        requests: Vec::new(),
+    }
+}
+
+/// Writes the settings of `draft` into `col`, keeping `col`'s folders and requests.
+fn apply_collection_settings(col: &mut Collection, draft: &Collection) {
+    col.name = draft.name.clone();
+    col.description = draft.description.clone();
+    col.base_url = draft.base_url.clone();
+    col.auth = draft.auth.clone();
+    col.headers = draft.headers.clone();
+    col.variables = draft.variables.clone();
 }
 
 struct ExampleTab {
@@ -203,6 +233,15 @@ enum WorkspaceTab {
     Request(RequestTab),
     Collection(CollectionTab),
     Example(ExampleTab),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabCloseCommand {
+    This,
+    Others,
+    Left,
+    Right,
+    All,
 }
 
 enum ActiveTabKind {
@@ -270,6 +309,8 @@ impl SmeagolApp {
                         tabs.push(WorkspaceTab::Collection(CollectionTab {
                             collection_id: *collection_id,
                             sub_tab: CollectionSubTab::Overview,
+                            draft: None,
+                            dirty: false,
                         }));
                     }
                 }
@@ -308,6 +349,8 @@ impl SmeagolApp {
                     WorkspaceTab::Collection(CollectionTab {
                         collection_id: col.id,
                         sub_tab: CollectionSubTab::Overview,
+                        draft: None,
+                        dirty: false,
                     })
                 }
             } else {
@@ -408,10 +451,11 @@ impl SmeagolApp {
             }
         }
         if self.tabs.is_empty() {
-            self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
-                None,
-                ApiRequest::blank(),
-            )));
+            self.tabs
+                .push(WorkspaceTab::Request(RequestTab::from_request(
+                    None,
+                    ApiRequest::blank(),
+                )));
             self.active_tab = 0;
         } else if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len().saturating_sub(1);
@@ -419,6 +463,46 @@ impl SmeagolApp {
             self.active_tab = self.active_tab.saturating_sub(1);
         }
         self.persist();
+    }
+
+    /// Bulk tab closing from the tab context menu, relative to the tab at `idx`.
+    fn close_tabs(&mut self, idx: usize, cmd: TabCloseCommand) {
+        let len = self.tabs.len();
+        if idx >= len {
+            return;
+        }
+        let to_close: Vec<usize> = (0..len)
+            .filter(|&i| match cmd {
+                TabCloseCommand::This => i == idx,
+                TabCloseCommand::Others => i != idx,
+                TabCloseCommand::Left => i < idx,
+                TabCloseCommand::Right => i > idx,
+                TabCloseCommand::All => true,
+            })
+            .collect();
+        if to_close.is_empty() {
+            return;
+        }
+        let active_closed = to_close.contains(&self.active_tab);
+        let clicked_survives = !to_close.contains(&idx);
+        let shift = |i: usize| i - to_close.iter().filter(|&&c| c < i).count();
+        let new_active = if !active_closed {
+            Some(shift(self.active_tab))
+        } else if clicked_survives {
+            Some(shift(idx))
+        } else {
+            None
+        };
+        // Close from the end so earlier indices stay valid.
+        for &i in to_close.iter().rev() {
+            self.close_tab_at(i);
+        }
+        if let Some(a) = new_active {
+            if a < self.tabs.len() {
+                self.active_tab = a;
+                self.persist();
+            }
+        }
     }
 
     fn reopen_last_closed_tab(&mut self) {
@@ -729,19 +813,34 @@ impl SmeagolApp {
             _ => None,
         };
         if let Some(col_id) = active_col_id {
-            let has_dups = self
-                .workspace
-                .collections
-                .iter()
-                .find(|c| c.id == col_id)
-                .map(|c| c.has_duplicate_variables())
-                .unwrap_or(false);
+            let draft = match self.tabs.get(self.active_tab) {
+                Some(WorkspaceTab::Collection(ctab)) => ctab.draft.clone(),
+                _ => None,
+            };
+            let has_dups = match &draft {
+                Some(d) => d.has_duplicate_variables(),
+                None => self
+                    .workspace
+                    .collections
+                    .iter()
+                    .find(|c| c.id == col_id)
+                    .map(|c| c.has_duplicate_variables())
+                    .unwrap_or(false),
+            };
             if has_dups {
                 self.set_toast(tr(
                     "Cannot save: there are active duplicate variables in this collection.",
                     "Não é possível salvar: existem variáveis duplicadas ativas na coleção.",
                 ));
                 return;
+            }
+            if let Some(d) = &draft {
+                if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == col_id) {
+                    apply_collection_settings(col, d);
+                }
+            }
+            if let Some(WorkspaceTab::Collection(ctab)) = self.tabs.get_mut(self.active_tab) {
+                ctab.dirty = false;
             }
             self.persist();
             self.set_toast(tr(
@@ -758,7 +857,12 @@ impl SmeagolApp {
 
         if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab) {
             if let Some(col_id) = tab.collection_id {
-                if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == col_id) {
+                if let Some(col) = self
+                    .workspace
+                    .collections
+                    .iter_mut()
+                    .find(|c| c.id == col_id)
+                {
                     if !col.update_request(&tab.request) {
                         col.requests.push(tab.request.clone());
                     }
@@ -800,9 +904,9 @@ impl SmeagolApp {
     }
 
     fn open_or_focus_collection(&mut self, collection_id: Uuid) {
-        if let Some(idx) = self.tabs.iter().position(|t| {
-            matches!(t, WorkspaceTab::Collection(c) if c.collection_id == collection_id)
-        }) {
+        if let Some(idx) = self.tabs.iter().position(
+            |t| matches!(t, WorkspaceTab::Collection(c) if c.collection_id == collection_id),
+        ) {
             if self.active_tab != idx {
                 self.active_tab = idx;
                 self.persist();
@@ -812,6 +916,8 @@ impl SmeagolApp {
         self.tabs.push(WorkspaceTab::Collection(CollectionTab {
             collection_id,
             sub_tab: CollectionSubTab::Overview,
+            draft: None,
+            dirty: false,
         }));
         self.active_tab = self.tabs.len() - 1;
         self.persist();
@@ -934,10 +1040,11 @@ impl SmeagolApp {
             )
         });
         if self.tabs.is_empty() {
-            self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
-                None,
-                ApiRequest::blank(),
-            )));
+            self.tabs
+                .push(WorkspaceTab::Request(RequestTab::from_request(
+                    None,
+                    ApiRequest::blank(),
+                )));
             self.active_tab = 0;
         } else if self.active_tab >= self.tabs.len() {
             self.active_tab = self.tabs.len() - 1;
@@ -990,8 +1097,86 @@ impl SmeagolApp {
         ));
     }
 
+    /// Moves an endpoint to another folder / collection root (drag & drop in the sidebar).
+    /// Open tabs follow the endpoint when it changes collection.
+    fn move_request(
+        &mut self,
+        ctx: &egui::Context,
+        from_collection_id: Uuid,
+        request_id: Uuid,
+        to_collection_id: Uuid,
+        to_folder_id: Option<Uuid>,
+        after_request_id: Option<Uuid>,
+    ) -> bool {
+        // Refuse unknown destinations before touching the source.
+        let dest_ok = self
+            .workspace
+            .collections
+            .iter_mut()
+            .find(|c| c.id == to_collection_id)
+            .is_some_and(|c| to_folder_id.is_none_or(|fid| c.find_folder_mut(fid).is_some()));
+        if !dest_ok {
+            return false;
+        }
+        let Some(req) = self
+            .workspace
+            .collections
+            .iter_mut()
+            .find(|c| c.id == from_collection_id)
+            .and_then(|c| c.take_request(request_id))
+        else {
+            return false;
+        };
+        let Some(dest) = self
+            .workspace
+            .collections
+            .iter_mut()
+            .find(|c| c.id == to_collection_id)
+        else {
+            return false;
+        };
+        if dest
+            .insert_request(to_folder_id, req, after_request_id)
+            .is_some()
+        {
+            return false;
+        }
+        if let Some(path) = dest.find_request_folder_path(request_id) {
+            let ids: Vec<Uuid> = path.iter().map(|(id, _)| *id).collect();
+            expand_collection_path(ctx, to_collection_id, &ids);
+        }
+
+        if from_collection_id != to_collection_id {
+            for tab in &mut self.tabs {
+                match tab {
+                    WorkspaceTab::Request(r) if r.request.id == request_id => {
+                        r.collection_id = Some(to_collection_id);
+                    }
+                    WorkspaceTab::Example(e) if e.request_id == request_id => {
+                        e.collection_id = Some(to_collection_id);
+                    }
+                    _ => {}
+                }
+            }
+            let st = &mut self.sidebar_state;
+            for key in st
+                .selected_requests
+                .iter_mut()
+                .chain(st.copied_requests.iter_mut())
+                .chain(st.selection_anchor.iter_mut())
+            {
+                if *key == (from_collection_id, request_id) {
+                    *key = (to_collection_id, request_id);
+                }
+            }
+        }
+        true
+    }
+
     fn handle_sidebar_actions(&mut self, ctx: &egui::Context, actions: Vec<SidebarAction>) {
         let mut changed = false;
+        // Copies created in this batch become the new sidebar selection.
+        let mut duplicated: Vec<(Uuid, Uuid)> = Vec::new();
         for action in actions {
             match action {
                 SidebarAction::OpenRequest {
@@ -1005,7 +1190,11 @@ impl SmeagolApp {
                     request,
                     example_id,
                 } => {
-                    if let Some(ex) = request.examples.iter().find(|e| e.id == example_id).cloned()
+                    if let Some(ex) = request
+                        .examples
+                        .iter()
+                        .find(|e| e.id == example_id)
+                        .cloned()
                     {
                         self.open_or_focus_example(
                             Some(collection_id),
@@ -1108,9 +1297,9 @@ impl SmeagolApp {
                 }
                 SidebarAction::DeleteCollection(id) => {
                     self.workspace.collections.retain(|c| c.id != id);
-                    self.tabs.retain(|t| {
-                        !matches!(t, WorkspaceTab::Collection(c) if c.collection_id == id)
-                    });
+                    self.tabs.retain(
+                        |t| !matches!(t, WorkspaceTab::Collection(c) if c.collection_id == id),
+                    );
                     for wtab in &mut self.tabs {
                         if let WorkspaceTab::Request(tab) = wtab {
                             if tab.collection_id == Some(id) {
@@ -1119,10 +1308,11 @@ impl SmeagolApp {
                         }
                     }
                     if self.tabs.is_empty() {
-                        self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
-                            None,
-                            ApiRequest::blank(),
-                        )));
+                        self.tabs
+                            .push(WorkspaceTab::Request(RequestTab::from_request(
+                                None,
+                                ApiRequest::blank(),
+                            )));
                     }
                     if self.active_tab >= self.tabs.len() {
                         self.active_tab = self.tabs.len() - 1;
@@ -1161,7 +1351,7 @@ impl SmeagolApp {
                         .iter_mut()
                         .find(|c| c.id == collection_id)
                     {
-                        col.folders.retain(|f| f.id != folder_id);
+                        col.delete_folder(folder_id);
                         changed = true;
                     }
                 }
@@ -1189,7 +1379,7 @@ impl SmeagolApp {
                         .iter_mut()
                         .find(|c| c.id == collection_id)
                     {
-                        if let Some(folder) = col.folders.iter_mut().find(|f| f.id == folder_id) {
+                        if let Some(folder) = col.find_folder_mut(folder_id) {
                             folder.requests.push(req.clone());
                             changed = true;
                         }
@@ -1206,13 +1396,41 @@ impl SmeagolApp {
                         .iter_mut()
                         .find(|c| c.id == collection_id)
                     {
-                        if let Some(orig) = col.find_request(request_id).cloned() {
-                            let mut dup = orig;
-                            dup.id = Uuid::new_v4();
-                            dup.name = format!("{} ({})", dup.name, tr("Copy", "Cópia"));
-                            col.requests.push(dup.clone());
+                        let suffix = format!("({})", tr("Copy", "Cópia"));
+                        if let Some(dup) = col.duplicate_request(request_id, &suffix) {
+                            if let Some(path) = col.find_request_folder_path(dup.id) {
+                                let ids: Vec<Uuid> = path.iter().map(|(id, _)| *id).collect();
+                                expand_collection_path(ctx, collection_id, &ids);
+                            }
                             changed = true;
-                            self.open_or_focus_request(Some(collection_id), dup);
+                            duplicated.push((collection_id, dup.id));
+                        }
+                    }
+                }
+                SidebarAction::MoveRequests {
+                    items,
+                    to_collection_id,
+                    to_folder_id,
+                    after_request_id,
+                } => {
+                    // Insert each item after the previous one so the group keeps its order.
+                    let mut after = after_request_id;
+                    for (from_collection_id, request_id) in items {
+                        if Some(request_id) == after_request_id {
+                            continue;
+                        }
+                        if self.move_request(
+                            ctx,
+                            from_collection_id,
+                            request_id,
+                            to_collection_id,
+                            to_folder_id,
+                            after,
+                        ) {
+                            changed = true;
+                            if after.is_some() {
+                                after = Some(request_id);
+                            }
                         }
                     }
                 }
@@ -1228,6 +1446,36 @@ impl SmeagolApp {
                     {
                         col.delete_request(request_id);
                         changed = true;
+                    }
+                }
+                SidebarAction::RenameRequest {
+                    collection_id,
+                    request_id,
+                    name,
+                } => {
+                    if let Some(col) = self
+                        .workspace
+                        .collections
+                        .iter_mut()
+                        .find(|c| c.id == collection_id)
+                    {
+                        if let Some(mut req) = col.find_request(request_id).cloned() {
+                            req.name = name.clone();
+                            col.update_request(&req);
+                            changed = true;
+                        }
+                    }
+                    // Open tabs keep their other (possibly unsaved) edits; only the name changes.
+                    for tab in &mut self.tabs {
+                        match tab {
+                            WorkspaceTab::Request(r) if r.request.id == request_id => {
+                                r.request.name = name.clone();
+                            }
+                            WorkspaceTab::Example(e) if e.request_id == request_id => {
+                                e.request_name = name.clone();
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 SidebarAction::OpenHistoryRequest(mut req) => {
@@ -1261,6 +1509,10 @@ impl SmeagolApp {
                 }
             }
         }
+        if !duplicated.is_empty() {
+            self.sidebar_state.selection_anchor = duplicated.first().copied();
+            self.sidebar_state.selected_requests = duplicated;
+        }
         if changed {
             self.persist();
         }
@@ -1283,15 +1535,12 @@ impl eframe::App for SmeagolApp {
         self.load_test_modal.poll();
 
         // Global keyboard shortcuts
-        let shortcut_send =
-            ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+        let shortcut_send = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
         let shortcut_save = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::S));
-        let shortcut_reopen_tab = ctx.input(|i| {
-            i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::T)
-        });
-        let shortcut_new_tab = ctx.input(|i| {
-            i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::T)
-        });
+        let shortcut_reopen_tab =
+            ctx.input(|i| i.modifiers.command && i.modifiers.shift && i.key_pressed(egui::Key::T));
+        let shortcut_new_tab =
+            ctx.input(|i| i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::T));
         let shortcut_close_tab = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::W));
 
         if shortcut_send {
@@ -1304,10 +1553,11 @@ impl eframe::App for SmeagolApp {
             self.reopen_last_closed_tab();
         }
         if shortcut_new_tab {
-            self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
-                None,
-                ApiRequest::blank(),
-            )));
+            self.tabs
+                .push(WorkspaceTab::Request(RequestTab::from_request(
+                    None,
+                    ApiRequest::blank(),
+                )));
             self.active_tab = self.tabs.len() - 1;
             self.persist();
         }
@@ -1342,10 +1592,11 @@ impl eframe::App for SmeagolApp {
                     )
                     .fill(ACCENT_ORANGE);
                     if ui.add(new_btn).clicked() {
-                        self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
-                            None,
-                            ApiRequest::blank(),
-                        )));
+                        self.tabs
+                            .push(WorkspaceTab::Request(RequestTab::from_request(
+                                None,
+                                ApiRequest::blank(),
+                            )));
                         self.active_tab = self.tabs.len() - 1;
                         self.persist();
                     }
@@ -1369,7 +1620,8 @@ impl eframe::App for SmeagolApp {
                         ))
                         .clicked()
                     {
-                        self.export_modal.open_for(None, &self.workspace.collections);
+                        self.export_modal
+                            .open_for(None, &self.workspace.collections);
                     }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1486,11 +1738,7 @@ impl eframe::App for SmeagolApp {
                     if let Some((msg, when)) = &self.toast {
                         if when.elapsed().as_secs() < 6 {
                             badge_pill(ui, "OK", SUCCESS_GREEN, palette.dark, 28.0);
-                            ui.label(
-                                RichText::new(msg)
-                                    .color(palette.text_primary)
-                                    .size(11.5),
-                            );
+                            ui.label(RichText::new(msg).color(palette.text_primary).size(11.5));
                         } else {
                             self.toast = None;
                         }
@@ -1665,6 +1913,8 @@ impl eframe::App for SmeagolApp {
                 // Single-row horizontally scrollable Tab Bar
                 let mut switch_to_idx: Option<usize> = None;
                 let mut close_idx: Option<usize> = None;
+                let mut tab_close_cmd: Option<(usize, TabCloseCommand)> = None;
+                let tab_count = self.tabs.len();
                 let mut new_tab_clicked = false;
 
                 egui::ScrollArea::horizontal()
@@ -1693,7 +1943,12 @@ impl eframe::App for SmeagolApp {
                                             .find(|c| c.id == ctab.collection_id)
                                             .map(|c| c.name.clone())
                                             .unwrap_or_else(|| tr("Collection", "Coleção").to_string());
-                                        ("COL".to_string(), COLLECTION_BADGE_COLOR, col_name)
+                                        let dirty_mark = if ctab.dirty { " •" } else { "" };
+                                        (
+                                            "COL".to_string(),
+                                            COLLECTION_BADGE_COLOR,
+                                            format!("{col_name}{dirty_mark}"),
+                                        )
                                     }
                                     WorkspaceTab::Example(etab) => {
                                         let dirty_mark = if etab.dirty { " •" } else { "" };
@@ -1749,23 +2004,69 @@ impl eframe::App for SmeagolApp {
                                                 .strong()
                                                 .size(10.5),
                                         );
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    RichText::new(title).size(12.0).color(
-                                                        if is_active {
-                                                            palette.text_primary
-                                                        } else {
-                                                            palette.text_muted
-                                                        },
-                                                    ),
-                                                )
-                                                .frame(false),
+                                        let title_resp = ui.add(
+                                            egui::Button::new(
+                                                RichText::new(title).size(12.0).color(
+                                                    if is_active {
+                                                        palette.text_primary
+                                                    } else {
+                                                        palette.text_muted
+                                                    },
+                                                ),
                                             )
-                                            .clicked()
-                                        {
+                                            .frame(false),
+                                        );
+                                        if title_resp.clicked() {
                                             switch_to_idx = Some(idx);
                                         }
+                                        if title_resp.middle_clicked() {
+                                            close_idx = Some(idx);
+                                        }
+                                        title_resp.context_menu(|ui| {
+                                            let mut item = |ui: &mut egui::Ui,
+                                                            enabled: bool,
+                                                            label: &str,
+                                                            cmd: TabCloseCommand| {
+                                                if ui
+                                                    .add_enabled(enabled, egui::Button::new(label))
+                                                    .clicked()
+                                                {
+                                                    tab_close_cmd = Some((idx, cmd));
+                                                    ui.close();
+                                                }
+                                            };
+                                            item(
+                                                ui,
+                                                true,
+                                                tr("Close Tab\tCtrl+W", "Fechar Aba\tCtrl+W"),
+                                                TabCloseCommand::This,
+                                            );
+                                            item(
+                                                ui,
+                                                tab_count > 1,
+                                                tr("Close Other Tabs", "Fechar Outras Abas"),
+                                                TabCloseCommand::Others,
+                                            );
+                                            item(
+                                                ui,
+                                                idx > 0,
+                                                tr("Close Tabs to the Left", "Fechar Abas à Esquerda"),
+                                                TabCloseCommand::Left,
+                                            );
+                                            item(
+                                                ui,
+                                                idx + 1 < tab_count,
+                                                tr("Close Tabs to the Right", "Fechar Abas à Direita"),
+                                                TabCloseCommand::Right,
+                                            );
+                                            ui.separator();
+                                            item(
+                                                ui,
+                                                true,
+                                                tr("Close All Tabs", "Fechar Todas as Abas"),
+                                                TabCloseCommand::All,
+                                            );
+                                        });
                                         if ui
                                             .add(
                                                 egui::Button::new(
@@ -1818,6 +2119,8 @@ impl eframe::App for SmeagolApp {
                 }
                 if let Some(idx) = close_idx {
                     self.close_tab_at(idx);
+                } else if let Some((idx, cmd)) = tab_close_cmd {
+                    self.close_tabs(idx, cmd);
                 }
                 if new_tab_clicked {
                     self.tabs.push(WorkspaceTab::Request(RequestTab::from_request(
@@ -2143,9 +2446,21 @@ impl eframe::App for SmeagolApp {
                                 .iter_mut()
                                 .find(|c| c.id == col_id)
                             {
+                                // Edit a draft so typing doesn't rewrite the workspace (and the
+                                // sidebar) on every keystroke. Folders/requests are moved in
+                                // (not cloned) just for rendering, then moved back.
+                                let draft = ctab
+                                    .draft
+                                    .get_or_insert_with(|| collection_settings_draft(col));
+                                draft.folders = std::mem::take(&mut col.folders);
+                                draft.requests = std::mem::take(&mut col.requests);
                                 let (ch, act) =
-                                    show_collection_panel(ui, col, &mut ctab.sub_tab, palette);
-                                col_changed = ch;
+                                    show_collection_panel(ui, draft, &mut ctab.sub_tab, palette);
+                                col.folders = std::mem::take(&mut draft.folders);
+                                col.requests = std::mem::take(&mut draft.requests);
+                                if ch {
+                                    ctab.dirty = true;
+                                }
                                 col_action = act;
                             } else {
                                 ui.label(
@@ -2469,7 +2784,8 @@ impl eframe::App for SmeagolApp {
                         total_requests: self.load_test_modal.total_requests,
                         concurrency: self.load_test_modal.concurrency,
                     };
-                    let cancel_flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                    let cancel_flag =
+                        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                     let (tx, rx) = mpsc::channel();
                     let repaint_ctx = ctx.clone();
 
@@ -2506,7 +2822,10 @@ impl eframe::App for SmeagolApp {
                 }
             }
             LoadTestModalAction::Cancel => {
-                self.set_toast(tr("Cancelling load test...", "Cancelando teste de carga..."));
+                self.set_toast(tr(
+                    "Cancelling load test...",
+                    "Cancelando teste de carga...",
+                ));
             }
             LoadTestModalAction::None => {}
         }
@@ -2520,7 +2839,11 @@ impl eframe::App for SmeagolApp {
             SaveTargetAction::SaveToExisting(col_id) => {
                 if let Some(WorkspaceTab::Request(tab)) = self.tabs.get_mut(self.active_tab) {
                     tab.collection_id = Some(col_id);
-                    if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == col_id)
+                    if let Some(col) = self
+                        .workspace
+                        .collections
+                        .iter_mut()
+                        .find(|c| c.id == col_id)
                     {
                         col.requests.push(tab.request.clone());
                         tab.dirty = false;

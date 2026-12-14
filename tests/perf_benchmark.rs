@@ -141,7 +141,8 @@ async fn perf_suite_load_and_stress_benchmarks() {
     post_req.auth = AuthConfig::Inherit;
     post_req.body.mode = BodyMode::Raw;
     post_req.body.raw_type = RawContentType::Json;
-    post_req.body.raw_content = r#"{"customer":"teste","items":[{"sku":"A1","qty":3},{"sku":"B2","qty":1}]}"#.to_string();
+    post_req.body.raw_content =
+        r#"{"customer":"teste","items":[{"sku":"A1","qty":3},{"sku":"B2","qty":1}]}"#.to_string();
     post_req.assertions = vec![Assertion::status_200()];
 
     let r2 = run_load_test(
@@ -190,7 +191,8 @@ async fn perf_suite_load_and_stress_benchmarks() {
             })
         })
         .collect();
-    let big_json = serde_json::to_string(&serde_json::json!({ "total": items.len(), "data": items })).unwrap();
+    let big_json =
+        serde_json::to_string(&serde_json::json!({ "total": items.len(), "data": items })).unwrap();
     let t_parse = Instant::now();
     let doc = JsonTreeDoc::parse(&big_json).expect("parse big json");
     let parse_ms = t_parse.elapsed().as_secs_f64() * 1000.0;
@@ -205,7 +207,11 @@ async fn perf_suite_load_and_stress_benchmarks() {
     let search_hits = doc.visible_line_indices(&collapsed, "ABC-9999");
     let search_ms = t_search.elapsed().as_secs_f64() * 1000.0;
 
-    println!("\n=== [3] JSON GIGANTE ({:.2} MB / {} linhas) ===", big_json.len() as f64 / (1024.0 * 1024.0), doc.total_lines());
+    println!(
+        "\n=== [3] JSON GIGANTE ({:.2} MB / {} linhas) ===",
+        big_json.len() as f64 / (1024.0 * 1024.0),
+        doc.total_lines()
+    );
     println!(
         "Parse + Index: {:.2} ms | Recolher tudo + filtrar visíveis ({} linhas visíveis): {:.2} ms | Busca em {} linhas ({} match): {:.2} ms",
         parse_ms,

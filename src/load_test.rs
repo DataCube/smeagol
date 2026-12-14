@@ -87,7 +87,9 @@ pub async fn run_load_test(
     repaint_ctx: Option<egui::Context>,
 ) -> Result<LoadTestReport, String> {
     if req.method.is_websocket() {
-        return Err("Load testing supports HTTP/HTTPS/GraphQL requests (not WebSocket).".to_string());
+        return Err(
+            "Load testing supports HTTP/HTTPS/GraphQL requests (not WebSocket).".to_string(),
+        );
     }
     let total = config.total_requests.clamp(1, MAX_LOAD_TEST_REQUESTS);
     let concurrency = config.concurrency.clamp(1, total).min(2000);

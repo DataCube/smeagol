@@ -122,7 +122,8 @@ pub fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
     visuals.menu_corner_radius = CornerRadius::same(8);
     visuals.window_stroke = Stroke::new(1.0, p.border_strong);
 
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(255, 108, 55, if dark_mode { 55 } else { 42 });
+    visuals.selection.bg_fill =
+        Color32::from_rgba_unmultiplied(255, 108, 55, if dark_mode { 55 } else { 42 });
     visuals.selection.stroke = Stroke::new(1.0, ACCENT_ORANGE);
 
     // Non-interactive surfaces (labels, separators, frames)
@@ -171,11 +172,23 @@ pub fn apply_theme(ctx: &egui::Context, dark_mode: bool) {
     // Calibrate typography & spacing globally
     ctx.all_styles_mut(|style| {
         style.text_styles = [
-            (TextStyle::Heading, FontId::new(16.5, FontFamily::Proportional)),
+            (
+                TextStyle::Heading,
+                FontId::new(16.5, FontFamily::Proportional),
+            ),
             (TextStyle::Body, FontId::new(13.0, FontFamily::Proportional)),
-            (TextStyle::Button, FontId::new(12.5, FontFamily::Proportional)),
-            (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-            (TextStyle::Monospace, FontId::new(12.5, FontFamily::Monospace)),
+            (
+                TextStyle::Button,
+                FontId::new(12.5, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            ),
+            (
+                TextStyle::Monospace,
+                FontId::new(12.5, FontFamily::Monospace),
+            ),
         ]
         .into();
 

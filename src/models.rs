@@ -792,6 +792,100 @@ impl Collection {
         false
     }
 
+    /// Returns a mutable reference to the folder with `folder_id`, searching nested subfolders.
+    pub fn find_folder_mut(&mut self, folder_id: Uuid) -> Option<&mut Folder> {
+        fn search(folders: &mut [Folder], id: Uuid) -> Option<&mut Folder> {
+            for f in folders {
+                if f.id == id {
+                    return Some(f);
+                }
+                if let Some(found) = search(&mut f.folders, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        search(&mut self.folders, folder_id)
+    }
+
+    /// Removes the folder with `folder_id` (at any nesting depth). Returns `true` if removed.
+    pub fn delete_folder(&mut self, folder_id: Uuid) -> bool {
+        fn remove(folders: &mut Vec<Folder>, id: Uuid) -> bool {
+            let before = folders.len();
+            folders.retain(|f| f.id != id);
+            if folders.len() != before {
+                return true;
+            }
+            folders.iter_mut().any(|f| remove(&mut f.folders, id))
+        }
+        remove(&mut self.folders, folder_id)
+    }
+
+    /// Returns the request list (collection root or folder) that directly contains `request_id`.
+    fn request_container_mut(&mut self, request_id: Uuid) -> Option<&mut Vec<ApiRequest>> {
+        fn search(folders: &mut [Folder], id: Uuid) -> Option<&mut Vec<ApiRequest>> {
+            for f in folders {
+                if f.requests.iter().any(|r| r.id == id) {
+                    return Some(&mut f.requests);
+                }
+                if let Some(found) = search(&mut f.folders, id) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        if self.requests.iter().any(|r| r.id == request_id) {
+            return Some(&mut self.requests);
+        }
+        search(&mut self.folders, request_id)
+    }
+
+    /// Duplicates `request_id` right after the original, in the same folder.
+    /// The copy gets fresh ids (request and saved examples) and `name_suffix` appended to its name.
+    pub fn duplicate_request(&mut self, request_id: Uuid, name_suffix: &str) -> Option<ApiRequest> {
+        let container = self.request_container_mut(request_id)?;
+        let idx = container.iter().position(|r| r.id == request_id)?;
+        let mut dup = container[idx].clone();
+        dup.id = Uuid::new_v4();
+        for ex in &mut dup.examples {
+            ex.id = Uuid::new_v4();
+        }
+        dup.name = format!("{} {}", dup.name, name_suffix);
+        container.insert(idx + 1, dup.clone());
+        Some(dup)
+    }
+
+    /// Removes and returns the request with `request_id`, wherever it lives in this collection.
+    pub fn take_request(&mut self, request_id: Uuid) -> Option<ApiRequest> {
+        let container = self.request_container_mut(request_id)?;
+        let idx = container.iter().position(|r| r.id == request_id)?;
+        Some(container.remove(idx))
+    }
+
+    /// Inserts `req` into `folder_id` (or the collection root when `None`).
+    /// When `after_request_id` is in that same list, the request is placed right after it;
+    /// otherwise it is appended. Returns the request back (`Some`) if the folder does not exist.
+    pub fn insert_request(
+        &mut self,
+        folder_id: Option<Uuid>,
+        req: ApiRequest,
+        after_request_id: Option<Uuid>,
+    ) -> Option<ApiRequest> {
+        let list = match folder_id {
+            None => &mut self.requests,
+            Some(fid) => match self.find_folder_mut(fid) {
+                Some(f) => &mut f.requests,
+                None => return Some(req),
+            },
+        };
+        let pos = after_request_id
+            .and_then(|after| list.iter().position(|r| r.id == after))
+            .map(|i| i + 1)
+            .unwrap_or(list.len());
+        list.insert(pos, req);
+        None
+    }
+
     pub fn all_requests(&self) -> Vec<(Option<String>, &ApiRequest)> {
         let mut out = Vec::new();
         for req in &self.requests {
@@ -1040,12 +1134,14 @@ impl Default for WorkspaceData {
         }];
         posts_folder.requests.push(create_post);
 
-        let mut update_post =
-            ApiRequest::new("Atualizar Post (PATCH)", HttpMethod::Patch, "{{baseUrl}}/posts/1");
+        let mut update_post = ApiRequest::new(
+            "Atualizar Post (PATCH)",
+            HttpMethod::Patch,
+            "{{baseUrl}}/posts/1",
+        );
         update_post.body.mode = BodyMode::Raw;
         update_post.body.raw_type = RawContentType::Json;
-        update_post.body.raw_content =
-            "{\n  \"title\": \"Título atualizado\"\n}".to_string();
+        update_post.body.raw_content = "{\n  \"title\": \"Título atualizado\"\n}".to_string();
         posts_folder.requests.push(update_post);
 
         let delete_post =
@@ -1141,5 +1237,42 @@ mod tests {
         assert_eq!(ex.request_query_params.len(), 1);
         assert_eq!(ex.request_body, r#"{"cpf":"123"}"#);
         assert_eq!(ex.response_body, r#"{"status": true}"#);
+    }
+
+    #[test]
+    fn duplicate_and_move_request_between_folders() {
+        let mut col = Collection::new("c");
+        let mut outer = Folder::new("outer");
+        let mut inner = Folder::new("inner");
+        let a = ApiRequest::new("a", HttpMethod::Get, "http://x/a");
+        let b = ApiRequest::new("b", HttpMethod::Get, "http://x/b");
+        let (a_id, b_id, inner_id) = (a.id, b.id, inner.id);
+        inner.requests = vec![a, b];
+        outer.folders.push(inner);
+        col.folders.push(outer);
+
+        // Duplicate stays in the same nested folder, right after the original.
+        let dup = col.duplicate_request(a_id, "(Copy)").unwrap();
+        assert_eq!(dup.name, "a (Copy)");
+        let names: Vec<_> = col.folders[0].folders[0]
+            .requests
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(names, ["a", "a (Copy)", "b"]);
+        assert!(col.requests.is_empty());
+
+        // Move to root, then back into the nested folder after `b`.
+        let moved = col.take_request(a_id).unwrap();
+        assert!(col.insert_request(None, moved, None).is_none());
+        assert_eq!(col.requests[0].id, a_id);
+        let moved = col.take_request(a_id).unwrap();
+        assert!(col.insert_request(Some(inner_id), moved, Some(b_id)).is_none());
+        let ids: Vec<_> = col.folders[0].folders[0].requests.iter().map(|r| r.id).collect();
+        assert_eq!(ids, [dup.id, b_id, a_id]);
+
+        // Unknown folder hands the request back.
+        let moved = col.take_request(a_id).unwrap();
+        assert!(col.insert_request(Some(Uuid::new_v4()), moved, None).is_some());
     }
 }

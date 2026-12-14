@@ -2,8 +2,61 @@ use crate::i18n::tr;
 use crate::models::{ApiRequest, Collection, CookieEntry, Folder, HistoryEntry, SavedExample};
 use crate::ui::theme::{DANGER_RED, INFO_BLUE, Palette, status_color};
 use crate::ui::widgets::{badge_pill, method_pill, segmented_button, surface_card};
-use egui::{Color32, Context, CornerRadius, Frame, Id, Margin, RichText, Stroke, Ui};
+use egui::{
+    Color32, Context, CornerRadius, DragAndDrop, Frame, Id, Margin, Rect, RichText, Stroke,
+    StrokeKind, Ui,
+};
+use std::sync::Arc;
 use uuid::Uuid;
+
+/// Identifies an endpoint in the tree: `(collection_id, request_id)`.
+pub type RequestRef = (Uuid, Uuid);
+
+/// Drag-and-drop payload carried while one or more endpoints are dragged in the sidebar tree.
+#[derive(Debug, Clone)]
+pub struct DraggedRequest {
+    /// Dragged endpoints, in tree order.
+    pub items: Vec<RequestRef>,
+    pub label: String,
+}
+
+/// Where a dragged endpoint is being dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DropKind {
+    /// Append into a container (collection root or folder).
+    Into,
+    /// Insert right after a sibling endpoint.
+    After,
+}
+
+/// Checks whether a dragged endpoint hovers `rect`; paints the drop indicator and returns the
+/// payload when the mouse button is released over it.
+fn request_drop_target(
+    ui: &Ui,
+    rect: Rect,
+    kind: DropKind,
+    palette: Palette,
+) -> Option<Arc<DraggedRequest>> {
+    DragAndDrop::payload::<DraggedRequest>(ui.ctx())?;
+    if !ui.rect_contains_pointer(rect) {
+        return None;
+    }
+    let stroke = Stroke::new(2.0, palette.accent);
+    match kind {
+        DropKind::Into => {
+            ui.painter()
+                .rect_stroke(rect, CornerRadius::same(4), stroke, StrokeKind::Inside);
+        }
+        DropKind::After => {
+            ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
+        }
+    }
+    if ui.input(|i| i.pointer.any_released()) {
+        DragAndDrop::take_payload::<DraggedRequest>(ui.ctx())
+    } else {
+        None
+    }
+}
 
 pub fn collection_tree_id(id: Uuid) -> Id {
     Id::unique(("smeagol_col_tree", id))
@@ -127,9 +180,22 @@ pub enum SidebarAction {
         collection_id: Uuid,
         request_id: Uuid,
     },
+    /// Move endpoints (drag & drop) into a folder / collection root,
+    /// optionally right after a sibling endpoint. Items keep their relative order.
+    MoveRequests {
+        items: Vec<RequestRef>,
+        to_collection_id: Uuid,
+        to_folder_id: Option<Uuid>,
+        after_request_id: Option<Uuid>,
+    },
     DeleteRequest {
         collection_id: Uuid,
         request_id: Uuid,
+    },
+    RenameRequest {
+        collection_id: Uuid,
+        request_id: Uuid,
+        name: String,
     },
     OpenHistoryRequest(ApiRequest),
     ClearHistory,
@@ -150,6 +216,23 @@ pub struct SidebarState {
     pub new_cookie_value: String,
     pub highlighted_folder_id: Option<Uuid>,
     pub scroll_to_folder: Option<Uuid>,
+    /// Endpoints selected in the tree (click, Ctrl+click, Shift+click); source for Ctrl+C and drag.
+    pub selected_requests: Vec<RequestRef>,
+    /// Anchor of a Shift+click range selection.
+    pub selection_anchor: Option<RequestRef>,
+    /// Endpoints copied with Ctrl+C; Ctrl+V duplicates them into their own folders.
+    pub copied_requests: Vec<RequestRef>,
+    /// Endpoint currently being renamed inline, with its edit buffer.
+    pub renaming: Option<RequestRef>,
+    pub rename_buffer: String,
+    rename_needs_focus: bool,
+    /// Endpoint rows in on-screen order from the previous frame (for Shift+click ranges).
+    visible_order: Vec<RequestRef>,
+    /// Endpoint rows rendered so far in the current frame.
+    building_order: Vec<RequestRef>,
+    /// True while the last pointer press happened inside the sidebar, so Ctrl+C / Ctrl+V
+    /// are not stolen from text selections elsewhere in the window.
+    pub has_focus: bool,
 }
 
 impl Default for SidebarState {
@@ -165,6 +248,15 @@ impl Default for SidebarState {
             new_cookie_value: String::new(),
             highlighted_folder_id: None,
             scroll_to_folder: None,
+            selected_requests: Vec::new(),
+            selection_anchor: None,
+            copied_requests: Vec::new(),
+            renaming: None,
+            rename_buffer: String::new(),
+            rename_needs_focus: false,
+            visible_order: Vec::new(),
+            building_order: Vec::new(),
+            has_focus: false,
         }
     }
 }
@@ -182,6 +274,18 @@ pub fn show_sidebar(
     palette: Palette,
 ) -> Vec<SidebarAction> {
     let mut actions = Vec::new();
+
+    // Track whether the user is interacting with the sidebar (for Ctrl+C / Ctrl+V).
+    let sidebar_rect = ui.clip_rect();
+    if let Some(pressed_inside) = ui.input(|i| {
+        if i.pointer.any_pressed() {
+            i.pointer.interact_pos().map(|p| sidebar_rect.contains(p))
+        } else {
+            None
+        }
+    }) {
+        state.has_focus = pressed_inside;
+    }
 
     // Lock max width to the current panel inner width so children can never
     // accidentally auto-expand the resizable left panel on hover/repaint.
@@ -349,6 +453,33 @@ fn show_collections_sidebar(
     ui.separator();
     ui.add_space(4.0);
 
+    state.visible_order = std::mem::take(&mut state.building_order);
+    handle_clipboard_shortcuts(ui, state, collections, actions);
+
+    if let Some(dragged) = DragAndDrop::payload::<DraggedRequest>(ui.ctx()) {
+        if let Some(pos) = ui.ctx().pointer_interact_pos() {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                egui::Order::Tooltip,
+                Id::unique("smeagol_drag_request_preview"),
+            ));
+            let galley = painter.layout_no_wrap(
+                dragged.label.clone(),
+                egui::FontId::proportional(12.0),
+                palette.text_primary,
+            );
+            let text_pos = pos + egui::vec2(14.0, 4.0);
+            let bg = Rect::from_min_size(text_pos, galley.size()).expand2(egui::vec2(6.0, 3.0));
+            painter.rect(
+                bg,
+                CornerRadius::same(4),
+                palette.code_bg,
+                Stroke::new(1.0, palette.accent),
+                StrokeKind::Outside,
+            );
+            painter.galley(text_pos, galley, palette.text_primary);
+        }
+    }
+
     let filter = state.search.trim().to_lowercase();
 
     egui::ScrollArea::vertical()
@@ -413,7 +544,7 @@ fn show_collections_sidebar(
                     is_searching,
                 )
                 .show_header(ui, |ui| {
-                    ui.horizontal(|ui| {
+                    let row = ui.horizontal(|ui| {
                         let name_text = RichText::new(&col.name).strong().size(12.5).color(
                             if is_col_selected {
                                 palette.accent
@@ -492,6 +623,17 @@ fn show_collections_sidebar(
                             );
                         }
                     });
+                    if let Some(dropped) =
+                        request_drop_target(ui, row.response.rect, DropKind::Into, palette)
+                    {
+                        actions.push(SidebarAction::MoveRequests {
+                            items: dropped.items.clone(),
+                            to_collection_id: col.id,
+                            to_folder_id: None,
+                            after_request_id: None,
+                        });
+                        force_open = true;
+                    }
                 });
 
                 if is_searching || force_open {
@@ -543,7 +685,9 @@ fn show_collections_sidebar(
                         if request_matches(req, child_filter) {
                             render_request_row(
                                 ui,
+                                state,
                                 col.id,
+                                None,
                                 req,
                                 child_filter,
                                 is_searching,
@@ -582,7 +726,10 @@ fn render_folder(
     let folder_name_matches = is_searching && folder.name.to_lowercase().contains(filter);
     let any_descendant_matches = !is_searching
         || folder.requests.iter().any(|r| request_matches(r, filter))
-        || folder.folders.iter().any(|sub| folder_matches_filter(sub, filter));
+        || folder
+            .folders
+            .iter()
+            .any(|sub| folder_matches_filter(sub, filter));
 
     // If the folder name itself matched and no specific descendant matched, show all endpoints inside it
     let child_filter = if folder_name_matches && !any_descendant_matches {
@@ -613,19 +760,18 @@ fn render_folder(
                     })
                     .corner_radius(CornerRadius::same(4))
                     .inner_margin(Margin::symmetric(3, 1));
-                row_frame.show(ui, |ui| {
+                let row = row_frame.show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let resp = ui
                             .selectable_label(
                                 false,
-                                RichText::new(&folder.name)
-                                    .size(12.0)
-                                    .strong()
-                                    .color(if is_highlighted {
+                                RichText::new(&folder.name).size(12.0).strong().color(
+                                    if is_highlighted {
                                         palette.text_primary
                                     } else {
                                         palette.text_secondary
-                                    }),
+                                    },
+                                ),
                             )
                             .on_hover_text(tr(
                                 "Click to expand/collapse · Right-click for options",
@@ -643,7 +789,10 @@ fn render_folder(
                         }
 
                         resp.context_menu(|ui| {
-                            if ui.button(tr("+ New Request", "+ Nova Requisição")).clicked() {
+                            if ui
+                                .button(tr("+ New Request", "+ Nova Requisição"))
+                                .clicked()
+                            {
                                 actions.push(SidebarAction::NewRequestInFolder {
                                     collection_id,
                                     folder_id: folder.id,
@@ -668,17 +817,31 @@ fn render_folder(
                         });
 
                         if total_reqs > 0 {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(total_reqs.to_string())
-                                        .size(10.0)
-                                        .monospace()
-                                        .color(palette.text_muted),
-                                );
-                            });
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        RichText::new(total_reqs.to_string())
+                                            .size(10.0)
+                                            .monospace()
+                                            .color(palette.text_muted),
+                                    );
+                                },
+                            );
                         }
                     });
                 });
+                if let Some(dropped) =
+                    request_drop_target(ui, row.response.rect, DropKind::Into, palette)
+                {
+                    actions.push(SidebarAction::MoveRequests {
+                        items: dropped.items.clone(),
+                        to_collection_id: collection_id,
+                        to_folder_id: Some(folder.id),
+                        after_request_id: None,
+                    });
+                    force_open = true;
+                }
             });
 
     if auto_expand || force_open {
@@ -706,7 +869,9 @@ fn render_folder(
             if request_matches(req, child_filter) {
                 render_request_row(
                     ui,
+                    state,
                     collection_id,
+                    Some(folder.id),
                     req,
                     child_filter,
                     auto_expand,
@@ -723,7 +888,9 @@ fn render_folder(
 #[allow(clippy::too_many_arguments)]
 fn render_request_row(
     ui: &mut Ui,
+    state: &mut SidebarState,
     collection_id: Uuid,
+    parent_folder_id: Option<Uuid>,
     req: &ApiRequest,
     filter: &str,
     auto_expand: bool,
@@ -732,10 +899,19 @@ fn render_request_row(
     palette: Palette,
     actions: &mut Vec<SidebarAction>,
 ) {
-    let is_selected = active_request_id == Some(req.id) && active_example_id.is_none();
+    let is_active = active_request_id == Some(req.id) && active_example_id.is_none();
 
     if req.examples.is_empty() {
-        render_request_row_inner(ui, collection_id, req, is_selected, palette, actions);
+        render_request_row_inner(
+            ui,
+            state,
+            collection_id,
+            parent_folder_id,
+            req,
+            is_active,
+            palette,
+            actions,
+        );
         return;
     }
 
@@ -749,7 +925,16 @@ fn render_request_row(
     let mut header =
         egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, auto_expand)
             .show_header(ui, |ui| {
-                render_request_row_inner(ui, collection_id, req, is_selected, palette, actions);
+                render_request_row_inner(
+                    ui,
+                    state,
+                    collection_id,
+                    parent_folder_id,
+                    req,
+                    is_active,
+                    palette,
+                    actions,
+                );
             });
 
     if auto_expand {
@@ -772,48 +957,218 @@ fn render_request_row(
     });
 }
 
+/// Applies a click on an endpoint row to the selection:
+/// plain click selects only it, Ctrl/Cmd+click toggles it, Shift+click selects a visible range.
+fn apply_selection_click(state: &mut SidebarState, key: RequestRef, modifiers: egui::Modifiers) {
+    if modifiers.command {
+        if let Some(pos) = state.selected_requests.iter().position(|k| *k == key) {
+            state.selected_requests.remove(pos);
+        } else {
+            state.selected_requests.push(key);
+        }
+        state.selection_anchor = Some(key);
+    } else if modifiers.shift {
+        let anchor = state.selection_anchor.unwrap_or(key);
+        let a = state.visible_order.iter().position(|k| *k == anchor);
+        let b = state.visible_order.iter().position(|k| *k == key);
+        if let (Some(a), Some(b)) = (a, b) {
+            let (lo, hi) = (a.min(b), a.max(b));
+            state.selected_requests = state.visible_order[lo..=hi].to_vec();
+        } else {
+            state.selected_requests = vec![key];
+            state.selection_anchor = Some(key);
+        }
+    } else {
+        state.selected_requests = vec![key];
+        state.selection_anchor = Some(key);
+    }
+}
+
+/// Starts inline renaming of an endpoint (context menu "Rename" or F2).
+fn start_rename(state: &mut SidebarState, key: RequestRef, current_name: &str) {
+    state.renaming = Some(key);
+    state.rename_buffer = current_name.to_string();
+    state.rename_needs_focus = true;
+    state.selected_requests = vec![key];
+    state.selection_anchor = Some(key);
+}
+
+/// Inline name editor shown in place of the endpoint label while renaming.
+/// Enter or clicking away saves; Esc cancels.
+fn render_rename_editor(
+    ui: &mut Ui,
+    state: &mut SidebarState,
+    key: RequestRef,
+    req: &ApiRequest,
+    actions: &mut Vec<SidebarAction>,
+) {
+    let width = (ui.available_width() - 4.0).max(60.0);
+    let resp = ui.add(
+        egui::TextEdit::singleline(&mut state.rename_buffer)
+            .desired_width(width)
+            .font(egui::TextStyle::Body),
+    );
+    if state.rename_needs_focus {
+        resp.request_focus();
+        // Select the whole current name so typing replaces it.
+        if let Some(mut te) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
+            let end = egui::text::CCursor::new(state.rename_buffer.chars().count());
+            te.cursor
+                .set_char_range(Some(egui::text::CCursorRange::two(
+                    egui::text::CCursor::new(0),
+                    end,
+                )));
+            te.store(ui.ctx(), resp.id);
+        }
+        state.rename_needs_focus = false;
+        return;
+    }
+    let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    if cancelled {
+        state.renaming = None;
+        return;
+    }
+    if resp.lost_focus() || !resp.has_focus() {
+        let name = state.rename_buffer.trim().to_string();
+        if !name.is_empty() && name != req.name {
+            actions.push(SidebarAction::RenameRequest {
+                collection_id: key.0,
+                request_id: key.1,
+                name,
+            });
+        }
+        state.renaming = None;
+        state.has_focus = true;
+    }
+}
+
+/// Selected endpoints sorted in on-screen tree order (unseen ones keep their selection order).
+fn selection_in_tree_order(state: &SidebarState) -> Vec<RequestRef> {
+    let mut items = state.selected_requests.clone();
+    items.sort_by_key(|k| {
+        state
+            .visible_order
+            .iter()
+            .position(|v| v == k)
+            .unwrap_or(usize::MAX)
+    });
+    items
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_request_row_inner(
     ui: &mut Ui,
+    state: &mut SidebarState,
     collection_id: Uuid,
+    parent_folder_id: Option<Uuid>,
     req: &ApiRequest,
-    is_selected: bool,
+    is_active: bool,
     palette: Palette,
     actions: &mut Vec<SidebarAction>,
 ) {
+    let key: RequestRef = (collection_id, req.id);
+    state.building_order.push(key);
+    let is_selected = state.selected_requests.contains(&key);
+
     let frame = Frame::new()
         .fill(if is_selected {
             palette.row_selected_bg
         } else {
             Color32::TRANSPARENT
         })
+        .stroke(if is_active && !is_selected {
+            Stroke::new(1.0, palette.border)
+        } else {
+            Stroke::NONE
+        })
         .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin::symmetric(4, 2));
 
-    frame.show(ui, |ui| {
+    let row = frame.show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             method_pill(ui, &req.method, palette.dark);
 
-            let label_color = if is_selected {
+            let label_color = if is_selected || is_active {
                 palette.text_primary
             } else {
                 palette.text_secondary
             };
+            if state.renaming == Some(key) {
+                render_rename_editor(ui, state, key, req, actions);
+                return;
+            }
+
+            let mut name = RichText::new(&req.name).size(12.0).color(label_color);
+            if is_active {
+                name = name.strong();
+            }
             let resp = ui
-                .selectable_label(
-                    false,
-                    RichText::new(&req.name).size(12.0).color(label_color),
-                )
-                .on_hover_text(&req.url);
+                .selectable_label(false, name)
+                .on_hover_text(format!(
+                    "{}\n{}",
+                    req.url,
+                    tr(
+                        "Double-click to open · Ctrl/Shift+click to select several · Drag to move",
+                        "Duplo clique para abrir · Ctrl/Shift+clique para selecionar vários · Arraste para mover",
+                    )
+                ))
+                .interact(egui::Sense::click_and_drag());
 
             if resp.clicked() {
+                let modifiers = ui.input(|i| i.modifiers);
+                apply_selection_click(state, key, modifiers);
+                state.has_focus = true;
+            }
+            if resp.double_clicked() {
+                state.selected_requests = vec![key];
+                state.selection_anchor = Some(key);
                 actions.push(SidebarAction::OpenRequest {
                     collection_id,
                     request: req.clone(),
                 });
             }
+            if (resp.secondary_clicked() || resp.drag_started()) && !is_selected {
+                state.selected_requests = vec![key];
+                state.selection_anchor = Some(key);
+            }
+            if resp.secondary_clicked() || resp.drag_started() {
+                state.has_focus = true;
+            }
+
+            if resp.drag_started() {
+                let items = selection_in_tree_order(state);
+                let label = if items.len() > 1 {
+                    format!(
+                        "{} {}",
+                        items.len(),
+                        tr("endpoints", "endpoints")
+                    )
+                } else {
+                    format!("{} {}", req.method.as_str(), req.name)
+                };
+                DragAndDrop::set_payload(ui.ctx(), DraggedRequest { items, label });
+            }
 
             resp.context_menu(|ui| {
+                let multi = state.selected_requests.len() > 1 && state.selected_requests.contains(&key);
+                let targets: Vec<RequestRef> = if multi {
+                    selection_in_tree_order(state)
+                } else {
+                    vec![key]
+                };
+                let count_suffix = if multi {
+                    format!(" ({})", targets.len())
+                } else {
+                    String::new()
+                };
+                if ui.button(tr("Open", "Abrir")).clicked() {
+                    actions.push(SidebarAction::OpenRequest {
+                        collection_id,
+                        request: req.clone(),
+                    });
+                    ui.close();
+                }
                 if ui
                     .button(tr(
                         "+ Add Example (Response)",
@@ -828,26 +1183,154 @@ fn render_request_row_inner(
                     ui.close();
                 }
                 ui.separator();
-                if ui.button(tr("Duplicate", "Duplicar")).clicked() {
-                    actions.push(SidebarAction::DuplicateRequest {
-                        collection_id,
-                        request_id: req.id,
-                    });
+                if ui
+                    .add_enabled(
+                        !multi,
+                        egui::Button::new(tr("Rename\tF2", "Renomear\tF2")),
+                    )
+                    .clicked()
+                {
+                    start_rename(state, key, &req.name);
                     ui.close();
                 }
                 if ui
-                    .button(RichText::new(tr("Delete", "Excluir")).color(DANGER_RED))
+                    .button(format!("{}{count_suffix}\tCtrl+C", tr("Copy", "Copiar")))
                     .clicked()
                 {
-                    actions.push(SidebarAction::DeleteRequest {
-                        collection_id,
-                        request_id: req.id,
-                    });
+                    state.copied_requests = targets.clone();
+                    ui.ctx().copy_text(request_clipboard_text(req));
+                    ui.close();
+                }
+                if ui
+                    .button(format!("{}{count_suffix}", tr("Duplicate", "Duplicar")))
+                    .clicked()
+                {
+                    for (cid, rid) in &targets {
+                        actions.push(SidebarAction::DuplicateRequest {
+                            collection_id: *cid,
+                            request_id: *rid,
+                        });
+                    }
+                    ui.close();
+                }
+                if ui
+                    .button(
+                        RichText::new(format!("{}{count_suffix}", tr("Delete", "Excluir")))
+                            .color(DANGER_RED),
+                    )
+                    .clicked()
+                {
+                    for (cid, rid) in &targets {
+                        actions.push(SidebarAction::DeleteRequest {
+                            collection_id: *cid,
+                            request_id: *rid,
+                        });
+                    }
+                    state.selected_requests.retain(|k| !targets.contains(k));
                     ui.close();
                 }
             });
         });
     });
+
+    // Dropping endpoints on this row places them right after this one (same folder).
+    if let Some(dropped) = request_drop_target(ui, row.response.rect, DropKind::After, palette) {
+        if !dropped.items.contains(&key) {
+            actions.push(SidebarAction::MoveRequests {
+                items: dropped.items.clone(),
+                to_collection_id: collection_id,
+                to_folder_id: parent_folder_id,
+                after_request_id: Some(req.id),
+            });
+        }
+    }
+}
+
+/// Text placed on the system clipboard when an endpoint is copied (also makes Ctrl+V fire a
+/// paste event, which egui only emits when the clipboard is non-empty).
+fn request_clipboard_text(req: &ApiRequest) -> String {
+    let text = format!("{} {}", req.method.as_str(), req.url);
+    if req.url.trim().is_empty() {
+        format!("{} {}", req.method.as_str(), req.name)
+    } else {
+        text
+    }
+}
+
+/// Ctrl+C on the selected endpoints remembers them; Ctrl+V duplicates each one in its own folder
+/// with a "(Copy)" suffix; Esc clears the selection. Only active while the sidebar has focus and
+/// no text field is being edited.
+fn handle_clipboard_shortcuts(
+    ui: &Ui,
+    state: &mut SidebarState,
+    collections: &[Collection],
+    actions: &mut Vec<SidebarAction>,
+) {
+    let ctx = ui.ctx();
+    if !state.has_focus || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    let (copy, paste, escape, f2) = ctx.input(|i| {
+        let copy = i.events.iter().any(|e| matches!(e, egui::Event::Copy));
+        let paste = i.events.iter().any(|e| {
+            matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_))
+                || matches!(
+                    e,
+                    egui::Event::Key { key: egui::Key::V, pressed: true, modifiers, .. }
+                        if modifiers.command
+                )
+        });
+        (
+            copy,
+            paste,
+            i.key_pressed(egui::Key::Escape),
+            i.key_pressed(egui::Key::F2),
+        )
+    });
+
+    let find = |(col_id, req_id): RequestRef| {
+        collections
+            .iter()
+            .find(|c| c.id == col_id)
+            .and_then(|c| c.find_request(req_id))
+    };
+
+    if f2 && state.renaming.is_none() && state.selected_requests.len() == 1 {
+        let key = state.selected_requests[0];
+        if let Some(name) = find(key).map(|r| r.name.clone()) {
+            start_rename(state, key, &name);
+        }
+        return;
+    }
+    if escape && state.renaming.is_none() && !DragAndDrop::has_any_payload(ctx) {
+        state.selected_requests.clear();
+        state.selection_anchor = None;
+    }
+    if copy {
+        let items: Vec<RequestRef> = selection_in_tree_order(state)
+            .into_iter()
+            .filter(|k| find(*k).is_some())
+            .collect();
+        if !items.is_empty() {
+            let text = items
+                .iter()
+                .filter_map(|k| find(*k))
+                .map(request_clipboard_text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            state.copied_requests = items;
+            ctx.copy_text(text);
+        }
+    }
+    if paste {
+        state.copied_requests.retain(|k| find(*k).is_some());
+        for (cid, rid) in &state.copied_requests {
+            actions.push(SidebarAction::DuplicateRequest {
+                collection_id: *cid,
+                request_id: *rid,
+            });
+        }
+    }
 }
 
 fn render_example_row(
@@ -890,13 +1373,10 @@ fn render_example_row(
                 format!("{ex_prefix}: {}", ex.name)
             };
             let resp = ui
-                .selectable_label(
-                    false,
-                    RichText::new(&ex.name).size(11.5).color(label_color),
-                )
+                .selectable_label(false, RichText::new(&ex.name).size(11.5).color(label_color))
                 .on_hover_text(hover);
 
-            if resp.clicked() {
+            if resp.double_clicked() {
                 actions.push(SidebarAction::OpenExample {
                     collection_id,
                     request: req.clone(),
@@ -905,6 +1385,14 @@ fn render_example_row(
             }
 
             resp.context_menu(|ui| {
+                if ui.button(tr("Open", "Abrir")).clicked() {
+                    actions.push(SidebarAction::OpenExample {
+                        collection_id,
+                        request: req.clone(),
+                        example_id: ex.id,
+                    });
+                    ui.close();
+                }
                 if ui.button(tr("Duplicate", "Duplicar")).clicked() {
                     actions.push(SidebarAction::DuplicateExample {
                         collection_id,
@@ -1004,7 +1492,12 @@ fn show_history_sidebar(
             for entry in history.iter().rev() {
                 if !filter.is_empty()
                     && !entry.request.url.to_lowercase().contains(&filter)
-                    && !entry.request.method.as_str().to_lowercase().contains(&filter)
+                    && !entry
+                        .request
+                        .method
+                        .as_str()
+                        .to_lowercase()
+                        .contains(&filter)
                 {
                     continue;
                 }
@@ -1023,13 +1516,7 @@ fn show_history_sidebar(
                                     34.0,
                                 );
                             } else if entry.error.is_some() {
-                                badge_pill(
-                                    ui,
-                                    tr("ERROR", "ERRO"),
-                                    DANGER_RED,
-                                    palette.dark,
-                                    38.0,
-                                );
+                                badge_pill(ui, tr("ERROR", "ERRO"), DANGER_RED, palette.dark, 38.0);
                             }
                             if let Some(ms) = entry.duration_ms {
                                 ui.label(
@@ -1043,10 +1530,12 @@ fn show_history_sidebar(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     ui.label(
-                                        RichText::new(entry.timestamp.format("%H:%M:%S").to_string())
-                                            .size(10.5)
-                                            .monospace()
-                                            .color(palette.text_muted),
+                                        RichText::new(
+                                            entry.timestamp.format("%H:%M:%S").to_string(),
+                                        )
+                                        .size(10.5)
+                                        .monospace()
+                                        .color(palette.text_muted),
                                     );
                                 },
                             );
@@ -1128,7 +1617,9 @@ fn show_cookies_sidebar(
                     .clip_text(true),
             );
             ui.add_space(2.0);
-            if ui.button(tr("+ Add Cookie", "+ Adicionar Cookie")).clicked()
+            if ui
+                .button(tr("+ Add Cookie", "+ Adicionar Cookie"))
+                .clicked()
                 && !state.new_cookie_domain.trim().is_empty()
                 && !state.new_cookie_name.trim().is_empty()
             {

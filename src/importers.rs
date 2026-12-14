@@ -286,7 +286,9 @@ fn parse_openapi3(root: &Value) -> Result<Collection, String> {
                             if !ex_val.is_null() {
                                 response_body = match ex_val {
                                     Value::String(s) => s,
-                                    other => serde_json::to_string_pretty(&other).unwrap_or_default(),
+                                    other => {
+                                        serde_json::to_string_pretty(&other).unwrap_or_default()
+                                    }
                                 };
                             }
                         }
@@ -450,11 +452,11 @@ fn parse_openapi3_request_body(root: &Value, body_obj: &Value, req: &mut ApiRequ
     };
 
     // Prioritize JSON, then urlencoded, then multipart, then xml/text/binary
-    if let Some((mime, media)) = content
-        .iter()
-        .find(|(k, _)| k.contains("json"))
-    {
-        upsert_kv(&mut req.headers, KeyValue::new("Content-Type", mime.clone()));
+    if let Some((mime, media)) = content.iter().find(|(k, _)| k.contains("json")) {
+        upsert_kv(
+            &mut req.headers,
+            KeyValue::new("Content-Type", mime.clone()),
+        );
         req.body.mode = BodyMode::Raw;
         req.body.raw_type = RawContentType::Json;
         let example = extract_media_example(root, media);
@@ -474,7 +476,9 @@ fn parse_openapi3_request_body(root: &Value, body_obj: &Value, req: &mut ApiRequ
                 }
             }
         }
-    } else if let Some((_, media)) = content.iter().find(|(k, _)| k.contains("multipart/form-data"))
+    } else if let Some((_, media)) = content
+        .iter()
+        .find(|(k, _)| k.contains("multipart/form-data"))
     {
         req.body.mode = BodyMode::Multipart;
         if let Some(schema) = media.get("schema") {
@@ -493,7 +497,10 @@ fn parse_openapi3_request_body(root: &Value, body_obj: &Value, req: &mut ApiRequ
             }
         }
     } else if let Some((mime, media)) = content.iter().find(|(k, _)| k.contains("xml")) {
-        upsert_kv(&mut req.headers, KeyValue::new("Content-Type", mime.clone()));
+        upsert_kv(
+            &mut req.headers,
+            KeyValue::new("Content-Type", mime.clone()),
+        );
         req.body.mode = BodyMode::Raw;
         req.body.raw_type = RawContentType::Xml;
         req.body.raw_content = media
@@ -505,7 +512,10 @@ fn parse_openapi3_request_body(root: &Value, body_obj: &Value, req: &mut ApiRequ
         if mime.contains("octet-stream") {
             req.body.mode = BodyMode::Binary;
         } else {
-            upsert_kv(&mut req.headers, KeyValue::new("Content-Type", mime.clone()));
+            upsert_kv(
+                &mut req.headers,
+                KeyValue::new("Content-Type", mime.clone()),
+            );
             req.body.mode = BodyMode::Raw;
             req.body.raw_type = RawContentType::Text;
             let ex = extract_media_example(root, media);
@@ -745,10 +755,9 @@ fn parse_swagger2(root: &Value) -> Result<Collection, String> {
                             }
                         } else {
                             req.body.mode = BodyMode::UrlEncoded;
-                            req.body.url_encoded.push(KeyValue::new(
-                                p_name,
-                                extract_param_example(root, &param),
-                            ));
+                            req.body
+                                .url_encoded
+                                .push(KeyValue::new(p_name, extract_param_example(root, &param)));
                         }
                     }
                     _ => {}
@@ -814,7 +823,11 @@ fn extract_v2_url(url_val: Option<&Value>) -> (String, Vec<KeyValue>, Vec<KeyVal
                     arr.iter()
                         .map(|p| KeyValue {
                             enabled: !p.get("disabled").and_then(Value::as_bool).unwrap_or(false),
-                            key: p.get("key").and_then(Value::as_str).unwrap_or("").to_string(),
+                            key: p
+                                .get("key")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
                             value: p
                                 .get("value")
                                 .and_then(Value::as_str)
@@ -833,7 +846,11 @@ fn extract_v2_url(url_val: Option<&Value>) -> (String, Vec<KeyValue>, Vec<KeyVal
                     arr.iter()
                         .map(|p| KeyValue {
                             enabled: true,
-                            key: p.get("key").and_then(Value::as_str).unwrap_or("").to_string(),
+                            key: p
+                                .get("key")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string(),
                             value: p
                                 .get("value")
                                 .and_then(Value::as_str)
@@ -922,7 +939,11 @@ fn parse_v2_headers(val: Option<&Value>) -> Vec<KeyValue> {
             out.push(KeyValue {
                 enabled: !h.get("disabled").and_then(Value::as_bool).unwrap_or(false),
                 key: key.to_string(),
-                value: h.get("value").and_then(Value::as_str).unwrap_or("").to_string(),
+                value: h
+                    .get("value")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 description: extract_v2_description(h.get("description")),
             });
         }
@@ -967,11 +988,7 @@ fn render_v2_body_preview(body: &Value) -> String {
     }
 }
 
-fn infer_preview_language(
-    explicit: Option<&str>,
-    headers: &[KeyValue],
-    body: &str,
-) -> String {
+fn infer_preview_language(explicit: Option<&str>, headers: &[KeyValue], body: &str) -> String {
     if let Some(lang) = explicit.map(str::trim).filter(|s| !s.is_empty()) {
         return lang.to_ascii_lowercase();
     }
@@ -1132,10 +1149,7 @@ fn parse_collection_v2(root: &Value) -> Result<Collection, String> {
 }
 
 fn parse_v2_folder(item: &Value) -> Folder {
-    let name = item
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("Folder");
+    let name = item.get("name").and_then(Value::as_str).unwrap_or("Folder");
     let mut folder = Folder::new(name);
     folder.description = extract_v2_description(item.get("description"));
     if let Some(children) = item.get("item").and_then(Value::as_array) {
@@ -1276,8 +1290,15 @@ fn parse_v2_body(body: &Value) -> RequestBody {
             if let Some(arr) = body.get("urlencoded").and_then(Value::as_array) {
                 for item in arr {
                     out.url_encoded.push(KeyValue {
-                        enabled: !item.get("disabled").and_then(Value::as_bool).unwrap_or(false),
-                        key: item.get("key").and_then(Value::as_str).unwrap_or("").to_string(),
+                        enabled: !item
+                            .get("disabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        key: item
+                            .get("key")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         value: item
                             .get("value")
                             .and_then(Value::as_str)
@@ -1313,8 +1334,15 @@ fn parse_v2_body(body: &Value) -> RequestBody {
                             .to_string()
                     };
                     out.multipart.push(FormDataField {
-                        enabled: !item.get("disabled").and_then(Value::as_bool).unwrap_or(false),
-                        key: item.get("key").and_then(Value::as_str).unwrap_or("").to_string(),
+                        enabled: !item
+                            .get("disabled")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        key: item
+                            .get("key")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
                         value: val,
                         kind,
                         content_type: item
@@ -1733,7 +1761,10 @@ fn synthesize_from_schema(
             .unwrap_or(Value::Number(0.into())),
         "boolean" => Value::Bool(true),
         "string" => {
-            let fmt = schema_raw.get("format").and_then(Value::as_str).unwrap_or("");
+            let fmt = schema_raw
+                .get("format")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let sample = match fmt {
                 "date" => "2026-01-01",
                 "date-time" => "2026-01-01T00:00:00Z",

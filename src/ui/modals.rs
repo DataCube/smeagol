@@ -1,6 +1,8 @@
 use crate::exporters::{ExportFormat, export_collection_to_file, export_collection_to_string};
 use crate::i18n::{LanguagePreference, detect_system_language, is_pt, tr};
-use crate::importers::{import_collection_from_file, import_collection_from_str, import_curl_command};
+use crate::importers::{
+    import_collection_from_file, import_collection_from_str, import_curl_command,
+};
 use crate::models::{ApiRequest, Collection, EnvVariable, Environment};
 use crate::storage::workspace_file_path;
 use crate::ui::theme::{
@@ -165,7 +167,11 @@ pub(crate) fn resolve_export_path(
 ) -> Result<PathBuf, String> {
     let dir_trimmed = directory.trim();
     if dir_trimmed.is_empty() {
-        return Err(tr("Select the destination folder.", "Selecione a pasta de destino.").to_string());
+        return Err(tr(
+            "Select the destination folder.",
+            "Selecione a pasta de destino.",
+        )
+        .to_string());
     }
 
     let name_trimmed = file_name.trim();
@@ -500,7 +506,9 @@ pub fn show_export_modal(
     let mut is_open = state.open;
 
     if state.collection_id.is_none()
-        || !collections.iter().any(|c| Some(c.id) == state.collection_id)
+        || !collections
+            .iter()
+            .any(|c| Some(c.id) == state.collection_id)
     {
         state.collection_id = collections.first().map(|c| c.id);
         if !state.filename_customized || state.file_name.trim().is_empty() {
@@ -872,7 +880,9 @@ pub fn show_environments_modal(
 
     if !state.editing_globals
         && (state.selected_env_id.is_none()
-            || !environments.iter().any(|e| Some(e.id) == state.selected_env_id))
+            || !environments
+                .iter()
+                .any(|e| Some(e.id) == state.selected_env_id))
     {
         state.selected_env_id = (*active_env_id).or_else(|| environments.first().map(|e| e.id));
     }
@@ -1681,7 +1691,10 @@ fn show_env_vars_table(
                                                 .add_sized(
                                                     [key_w, 24.0],
                                                     egui::TextEdit::singleline(&mut v.key)
-                                                        .hint_text(tr("e.g. baseUrl", "ex: baseUrl"))
+                                                        .hint_text(tr(
+                                                            "e.g. baseUrl",
+                                                            "ex: baseUrl",
+                                                        ))
                                                         .clip_text(true)
                                                         .font(egui::TextStyle::Monospace),
                                                 )
@@ -1899,9 +1912,8 @@ pub fn show_save_to_collection_modal(
             if ui.button(tr("Create & Save", "Criar e Salvar")).clicked()
                 && !state.new_collection_name.trim().is_empty()
             {
-                action = SaveTargetAction::CreateAndSave(
-                    state.new_collection_name.trim().to_string(),
-                );
+                action =
+                    SaveTargetAction::CreateAndSave(state.new_collection_name.trim().to_string());
                 state.new_collection_name.clear();
             }
         });

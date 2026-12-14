@@ -12,13 +12,13 @@ pub fn paint_brand_mark(ui: &mut Ui, size: f32) {
     let painter = ui.painter();
     let center = rect.center();
     let r = size * 0.44;
-    painter.circle_filled(
-        center,
-        r,
-        Color32::from_rgba_unmultiplied(255, 108, 55, 36),
-    );
+    painter.circle_filled(center, r, Color32::from_rgba_unmultiplied(255, 108, 55, 36));
     painter.circle_stroke(center, r * 0.72, Stroke::new(2.2, ACCENT_ORANGE));
-    painter.circle_filled(pos2(center.x + r * 0.42, center.y - r * 0.42), 2.3, ACCENT_ORANGE);
+    painter.circle_filled(
+        pos2(center.x + r * 0.42, center.y - r * 0.42),
+        2.3,
+        ACCENT_ORANGE,
+    );
 }
 
 /// Crisp vector Copy icon button (standard overlapping-documents glyph).
@@ -56,7 +56,12 @@ pub fn icon_copy_button(ui: &mut Ui, palette: Palette) -> Response {
         let stroke = Stroke::new(1.35, fg);
         // Front rectangle (bottom-right)
         let front = Rect::from_min_size(pos2(c.x - 2.5, c.y - 2.5), vec2(8.0, 9.5));
-        p.rect_stroke(front, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        p.rect_stroke(
+            front,
+            CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
         // Back rectangle L-shape (top-left)
         let bx0 = c.x - 5.5;
         let by0 = c.y - 5.5;
@@ -210,7 +215,11 @@ pub fn icon_save_request_button(ui: &mut Ui, dirty: bool, palette: Palette) -> R
         );
 
         if dirty {
-            p.circle_filled(pos2(rect.right() - 4.2, rect.top() + 4.2), 2.6, ACCENT_ORANGE);
+            p.circle_filled(
+                pos2(rect.right() - 4.2, rect.top() + 4.2),
+                2.6,
+                ACCENT_ORANGE,
+            );
         }
     }
     resp
@@ -224,18 +233,17 @@ pub fn icon_docs_button(ui: &mut Ui, has_badge: bool, palette: Palette) -> Respo
         let c = rect.center();
         let stroke = Stroke::new(1.3, fg);
         let doc = Rect::from_center_size(c, vec2(10.5, 13.0));
-        p.rect_stroke(
-            doc,
-            CornerRadius::same(2),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
+        p.rect_stroke(doc, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
         for dy in [-3.0, 0.0, 3.0] {
             let right = if dy > 2.0 { c.x + 1.2 } else { c.x + 2.8 };
             p.line_segment([pos2(c.x - 2.8, c.y + dy), pos2(right, c.y + dy)], stroke);
         }
         if has_badge {
-            p.circle_filled(pos2(rect.right() - 4.2, rect.top() + 4.2), 2.6, ACCENT_ORANGE);
+            p.circle_filled(
+                pos2(rect.right() - 4.2, rect.top() + 4.2),
+                2.6,
+                ACCENT_ORANGE,
+            );
         }
     }
     resp
@@ -252,7 +260,10 @@ pub fn icon_code_button(ui: &mut Ui, palette: Palette) -> Response {
         p.line_segment([pos2(c.x - 3.3, c.y - 3.2), pos2(c.x - 6.3, c.y)], stroke);
         p.line_segment([pos2(c.x - 6.3, c.y), pos2(c.x - 3.3, c.y + 3.2)], stroke);
         // Center `/`
-        p.line_segment([pos2(c.x + 1.2, c.y - 4.0), pos2(c.x - 1.2, c.y + 4.0)], stroke);
+        p.line_segment(
+            [pos2(c.x + 1.2, c.y - 4.0), pos2(c.x - 1.2, c.y + 4.0)],
+            stroke,
+        );
         // Right `>`
         p.line_segment([pos2(c.x + 3.3, c.y - 3.2), pos2(c.x + 6.3, c.y)], stroke);
         p.line_segment([pos2(c.x + 6.3, c.y), pos2(c.x + 3.3, c.y + 3.2)], stroke);
@@ -453,12 +464,7 @@ pub fn icon_docs_rail_button(
         let c = rect.center();
         let stroke = Stroke::new(1.35, fg);
         let doc = Rect::from_center_size(c, vec2(11.0, 14.0));
-        p.rect_stroke(
-            doc,
-            CornerRadius::same(2),
-            stroke,
-            egui::StrokeKind::Inside,
-        );
+        p.rect_stroke(doc, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
         // 3 horizontal lines inside the page
         for dy in [-3.2, 0.0, 3.2] {
             let right = if dy > 2.0 { c.x + 1.5 } else { c.x + 3.0 };
@@ -484,7 +490,10 @@ pub fn icon_code_rail_button(ui: &mut Ui, active: bool, palette: Palette) -> Res
         p.line_segment([pos2(c.x - 3.6, c.y - 3.6), pos2(c.x - 7.0, c.y)], stroke);
         p.line_segment([pos2(c.x - 7.0, c.y), pos2(c.x - 3.6, c.y + 3.6)], stroke);
         // Slash `/`
-        p.line_segment([pos2(c.x + 1.4, c.y - 4.4), pos2(c.x - 1.4, c.y + 4.4)], stroke);
+        p.line_segment(
+            [pos2(c.x + 1.4, c.y - 4.4), pos2(c.x - 1.4, c.y + 4.4)],
+            stroke,
+        );
         // Right chevron `>`
         p.line_segment([pos2(c.x + 3.6, c.y - 3.6), pos2(c.x + 7.0, c.y)], stroke);
         p.line_segment([pos2(c.x + 7.0, c.y), pos2(c.x + 3.6, c.y + 3.6)], stroke);
@@ -588,7 +597,11 @@ pub fn underline_tab(
             let num_galley = ui.painter().layout_no_wrap(
                 num_str,
                 FontId::monospace(10.0),
-                if selected { ACCENT_ORANGE } else { palette.text_secondary },
+                if selected {
+                    ACCENT_ORANGE
+                } else {
+                    palette.text_secondary
+                },
             );
             let pill_rect = Rect::from_min_size(
                 pos2(cursor_x + 5.0, rect.center().y - 8.5),
@@ -609,10 +622,18 @@ pub fn underline_tab(
                     pill_rect.center().y - num_galley.size().y * 0.5,
                 ),
                 num_galley,
-                if selected { ACCENT_ORANGE } else { palette.text_secondary },
+                if selected {
+                    ACCENT_ORANGE
+                } else {
+                    palette.text_secondary
+                },
             );
         } else if show_dot {
-            p.circle_filled(pos2(cursor_x + 7.0, rect.center().y - 1.0), 3.0, ACCENT_ORANGE);
+            p.circle_filled(
+                pos2(cursor_x + 7.0, rect.center().y - 1.0),
+                3.0,
+                ACCENT_ORANGE,
+            );
         }
 
         if selected {
@@ -706,11 +727,7 @@ pub fn empty_state(ui: &mut Ui, palette: Palette, title: &str, subtitle: &str) {
                 .color(palette.text_secondary),
         );
         ui.add_space(4.0);
-        ui.label(
-            RichText::new(subtitle)
-                .size(12.0)
-                .color(palette.text_muted),
-        );
+        ui.label(RichText::new(subtitle).size(12.0).color(palette.text_muted));
     });
 }
 
@@ -756,7 +773,12 @@ pub fn icon_copy_compact_button(ui: &mut Ui, palette: Palette) -> Response {
         let c = rect.center();
         let stroke = Stroke::new(1.25, fg);
         let front = Rect::from_min_size(pos2(c.x - 2.0, c.y - 2.0), vec2(7.0, 8.2));
-        p.rect_stroke(front, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+        p.rect_stroke(
+            front,
+            CornerRadius::same(1),
+            stroke,
+            egui::StrokeKind::Inside,
+        );
         let bx0 = c.x - 4.8;
         let by0 = c.y - 4.8;
         let bx1 = bx0 + 7.0;
@@ -920,7 +942,10 @@ pub fn show_responsive_kv_table(
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = spacing_x;
                                     if ui
-                                        .add_sized([check_w, 24.0], egui::Checkbox::without_text(&mut item.enabled))
+                                        .add_sized(
+                                            [check_w, 24.0],
+                                            egui::Checkbox::without_text(&mut item.enabled),
+                                        )
                                         .changed()
                                     {
                                         changed = true;
@@ -964,23 +989,29 @@ pub fn show_responsive_kv_table(
                                         changed = true;
                                     }
                                     if allow_delete {
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if ui
-                                                .add_sized(
-                                                    [del_w, 24.0],
-                                                    egui::Button::new(
-                                                        RichText::new("×")
-                                                            .size(14.0)
-                                                            .color(palette.text_muted),
+                                        ui.with_layout(
+                                            Layout::right_to_left(Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .add_sized(
+                                                        [del_w, 24.0],
+                                                        egui::Button::new(
+                                                            RichText::new("×")
+                                                                .size(14.0)
+                                                                .color(palette.text_muted),
+                                                        )
+                                                        .frame(false),
                                                     )
-                                                    .frame(false),
-                                                )
-                                                .on_hover_text(tr("Remove row", "Remover linha"))
-                                                .clicked()
-                                            {
-                                                remove_idx = Some(idx);
-                                            }
-                                        });
+                                                    .on_hover_text(tr(
+                                                        "Remove row",
+                                                        "Remover linha",
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    remove_idx = Some(idx);
+                                                }
+                                            },
+                                        );
                                     }
                                 });
                             });
@@ -1041,7 +1072,14 @@ pub fn splitter_handle(
             let y = rect.center().y;
             p.line_segment(
                 [pos2(rect.left(), y), pos2(rect.right(), y)],
-                Stroke::new(if resp.hovered() || resp.dragged() { 2.0 } else { 1.0 }, line_color),
+                Stroke::new(
+                    if resp.hovered() || resp.dragged() {
+                        2.0
+                    } else {
+                        1.0
+                    },
+                    line_color,
+                ),
             );
             // Center grip pill
             let grip = Rect::from_center_size(rect.center(), vec2(36.0, 3.0));
@@ -1050,7 +1088,14 @@ pub fn splitter_handle(
             let x = rect.center().x;
             p.line_segment(
                 [pos2(x, rect.top()), pos2(x, rect.bottom())],
-                Stroke::new(if resp.hovered() || resp.dragged() { 2.0 } else { 1.0 }, line_color),
+                Stroke::new(
+                    if resp.hovered() || resp.dragged() {
+                        2.0
+                    } else {
+                        1.0
+                    },
+                    line_color,
+                ),
             );
             let grip = Rect::from_center_size(rect.center(), vec2(3.0, 36.0));
             p.rect_filled(grip, CornerRadius::same(2), line_color);

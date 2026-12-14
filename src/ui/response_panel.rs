@@ -189,13 +189,7 @@ pub fn show_response_panel(
             .inner_margin(Margin::symmetric(8, 5))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    badge_pill(
-                        ui,
-                        tr("EXAMPLE", "EXEMPLO"),
-                        INFO_BLUE,
-                        palette.dark,
-                        56.0,
-                    );
+                    badge_pill(ui, tr("EXAMPLE", "EXEMPLO"), INFO_BLUE, palette.dark, 56.0);
                     if saved_examples.len() > 1 {
                         let mut picked = active_ex_id;
                         egui::ComboBox::from_id_salt("resp_panel_example_switch")
@@ -750,8 +744,8 @@ pub(crate) fn show_foldable_json_body(
                                 );
                             }
                             if let Some(k) = &line.key {
-                                let qk = serde_json::to_string(k)
-                                    .unwrap_or_else(|_| format!("\"{k}\""));
+                                let qk =
+                                    serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\""));
                                 prefix_job.append(
                                     &qk,
                                     0.0,
@@ -864,7 +858,11 @@ fn build_expanded_line_job(line: &JsonLine, colors: &JsonColors, font_size: f32)
                 );
             }
             JsonScalarKind::Null => {
-                job.append("null", 0.0, TextFormat::simple(font.clone(), colors.boolean));
+                job.append(
+                    "null",
+                    0.0,
+                    TextFormat::simple(font.clone(), colors.boolean),
+                );
             }
             JsonScalarKind::EmptyObject => {
                 job.append("{}", 0.0, TextFormat::simple(font.clone(), colors.punct));
@@ -1004,9 +1002,7 @@ fn show_response_headers(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
                             );
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(v)
-                                        .monospace()
-                                        .color(palette.text_secondary),
+                                    RichText::new(v).monospace().color(palette.text_secondary),
                                 )
                                 .selectable(true)
                                 .wrap(),

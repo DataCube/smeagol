@@ -223,20 +223,16 @@ pub fn show_right_drawer(
     ui.add_space(6.0);
 
     let action = match active_tab {
-        RightDrawerTab::Docs => {
-            show_docs_tab(ui, state, req, live_response, dirty, palette)
-        }
-        RightDrawerTab::Code => {
-            show_code_tab(
-                ui,
-                state,
-                req,
-                vars,
-                inherited_auth,
-                inherited_headers,
-                palette,
-            )
-        }
+        RightDrawerTab::Docs => show_docs_tab(ui, state, req, live_response, dirty, palette),
+        RightDrawerTab::Code => show_code_tab(
+            ui,
+            state,
+            req,
+            vars,
+            inherited_auth,
+            inherited_headers,
+            palette,
+        ),
     };
 
     if close_drawer {
@@ -1039,12 +1035,8 @@ fn render_markdown_lite(ui: &mut Ui, text: &str, palette: Palette) {
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("•").color(ACCENT_ORANGE));
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(item)
-                            .size(12.0)
-                            .color(palette.text_secondary),
-                    )
-                    .selectable(true),
+                    egui::Label::new(RichText::new(item).size(12.0).color(palette.text_secondary))
+                        .selectable(true),
                 );
             });
         } else {

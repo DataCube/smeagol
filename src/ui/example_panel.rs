@@ -104,9 +104,7 @@ pub fn show_example_panel(
                 egui::ScrollArea::horizontal()
                     .id_salt(("ex_breadcrumb_scroll", example.id))
                     .auto_shrink([false, true])
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
-                    )
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 4.0;
@@ -165,9 +163,7 @@ pub fn show_example_panel(
                                         }
                                     }
                                     ui.label(
-                                        RichText::new(">")
-                                            .size(11.0)
-                                            .color(palette.text_muted),
+                                        RichText::new(">").size(11.0).color(palette.text_muted),
                                     );
                                 }
                             }
@@ -265,10 +261,8 @@ pub fn show_example_panel(
             pos2(left_rect.right(), total_rect.top()),
             vec2(split_w, total_rect.height()),
         );
-        let right_rect = Rect::from_min_max(
-            pos2(split_rect.right(), total_rect.top()),
-            total_rect.max,
-        );
+        let right_rect =
+            Rect::from_min_max(pos2(split_rect.right(), total_rect.top()), total_rect.max);
 
         ui.allocate_rect(total_rect, egui::Sense::hover());
 
@@ -531,15 +525,15 @@ fn show_example_request_pane(
         ExampleReqSubTab::Body => {
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(tr(
-                        "Request Body (Example)",
-                        "Body da Requisição (Exemplo)",
-                    ))
-                    .size(11.5)
-                    .color(palette.text_muted),
+                    RichText::new(tr("Request Body (Example)", "Body da Requisição (Exemplo)"))
+                        .size(11.5)
+                        .color(palette.text_muted),
                 );
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button(tr("Format JSON", "Formatar JSON")).clicked() {
+                    if ui
+                        .small_button(tr("Format JSON", "Formatar JSON"))
+                        .clicked()
+                    {
                         if let Some(pretty) = try_pretty_json(&example.request_body) {
                             example.request_body = pretty;
                             *dirty = true;
@@ -752,10 +746,7 @@ fn show_example_response_pane(
                     if view.edit_body_mode {
                         if ui
                             .small_button(tr("Format", "Formatar"))
-                            .on_hover_text(tr(
-                                "Format response JSON",
-                                "Formatar JSON da resposta",
-                            ))
+                            .on_hover_text(tr("Format response JSON", "Formatar JSON da resposta"))
                             .clicked()
                         {
                             if let Some(pretty) = try_pretty_json(&example.response_body) {

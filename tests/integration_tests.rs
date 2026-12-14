@@ -176,7 +176,10 @@ fn test_curl_import_and_export() {
 
 #[test]
 fn test_variables_path_and_query_sync() {
-    let globals = vec![EnvVariable::new("host", "global.local"), EnvVariable::new("a", "1")];
+    let globals = vec![
+        EnvVariable::new("host", "global.local"),
+        EnvVariable::new("a", "1"),
+    ];
     let mut col = Collection::new("C");
     col.variables = vec![
         CollectionVariable::with_current("host", "col-initial.local", "col-current.local"),
@@ -188,9 +191,18 @@ fn test_variables_path_and_query_sync() {
 
     // Without active env, collection `current_value` is used (and `value` as fallback when current is empty)
     let col_only = build_variable_map(&globals, Some(&col), None);
-    assert_eq!(col_only.get("host").map(String::as_str), Some("col-current.local"));
-    assert_eq!(col_only.get("secret").map(String::as_str), Some("local-only-secret"));
-    assert_eq!(col_only.get("fallback").map(String::as_str), Some("only-initial"));
+    assert_eq!(
+        col_only.get("host").map(String::as_str),
+        Some("col-current.local")
+    );
+    assert_eq!(
+        col_only.get("secret").map(String::as_str),
+        Some("local-only-secret")
+    );
+    assert_eq!(
+        col_only.get("fallback").map(String::as_str),
+        Some("only-initial")
+    );
 
     // Verify NO export format leaks `current_value` — only Initial `value` is exported!
     for fmt in ExportFormat::all() {
@@ -282,7 +294,11 @@ fn test_workspace_open_tabs_persistence_roundtrip() {
     assert!(ws.environments.is_empty());
     assert!(ws.active_environment_id.is_none());
     let col_id = ws.collections[0].id;
-    let draft_req = ApiRequest::new("Rascunho Local", HttpMethod::Post, "http://localhost:3000/test");
+    let draft_req = ApiRequest::new(
+        "Rascunho Local",
+        HttpMethod::Post,
+        "http://localhost:3000/test",
+    );
 
     ws.open_tabs = vec![
         SavedTab::Collection {
@@ -366,9 +382,18 @@ fn test_json_path_and_assertions() {
     let json: serde_json::Value = serde_json::json!({
         "user": { "name": "Frodo", "items": [{ "id": 10 }, { "id": 20 }] }
     });
-    assert_eq!(lookup_json_path(&json, "user.name"), Some(&serde_json::json!("Frodo")));
-    assert_eq!(lookup_json_path(&json, "$.user.items[1].id"), Some(&serde_json::json!(20)));
-    assert_eq!(lookup_json_path(&json, "user.items.0.id"), Some(&serde_json::json!(10)));
+    assert_eq!(
+        lookup_json_path(&json, "user.name"),
+        Some(&serde_json::json!("Frodo"))
+    );
+    assert_eq!(
+        lookup_json_path(&json, "$.user.items[1].id"),
+        Some(&serde_json::json!(20))
+    );
+    assert_eq!(
+        lookup_json_path(&json, "user.items.0.id"),
+        Some(&serde_json::json!(10))
+    );
     // Malformed brackets must never panic
     assert_eq!(lookup_json_path(&json, "user.items[0]]"), None);
     assert_eq!(lookup_json_path(&json, "user.items[]"), None);
@@ -499,7 +524,8 @@ async fn test_all_http_methods_auth_bodies_and_assertions() {
         let mut req = ApiRequest::new("Test", method.clone(), "{{baseUrl}}/echo/:id");
         req.path_params = vec![KeyValue::new("id", "55")];
         req.query_params = vec![KeyValue::new("q", "rust")];
-        req.headers.push(KeyValue::new("X-Override-Me", "from-request"));
+        req.headers
+            .push(KeyValue::new("X-Override-Me", "from-request"));
         req.assertions = vec![Assertion::status_200()];
 
         let resp = execute_http_request(req, ctx.clone())
@@ -555,7 +581,12 @@ async fn test_all_http_methods_auth_bodies_and_assertions() {
     form_req.body.url_encoded = vec![KeyValue::new("user", "ana"), KeyValue::new("role", "dev")];
     let resp = execute_http_request(form_req, ctx.clone()).await.unwrap();
     let v: serde_json::Value = serde_json::from_str(&resp.body_text).unwrap();
-    assert!(v["headers"]["authorization"].as_str().unwrap().starts_with("Basic "));
+    assert!(
+        v["headers"]["authorization"]
+            .as_str()
+            .unwrap()
+            .starts_with("Basic ")
+    );
     assert_eq!(v["body"], "user=ana&role=dev");
 
     // 4. Test API Key in Query + Multipart Form Data with real temporary file
@@ -576,7 +607,12 @@ async fn test_all_http_methods_auth_bodies_and_assertions() {
     let resp = execute_http_request(mp_req, ctx.clone()).await.unwrap();
     let v: serde_json::Value = serde_json::from_str(&resp.body_text).unwrap();
     assert!(v["target"].as_str().unwrap().contains("api_key=xyz987"));
-    assert!(v["body"].as_str().unwrap().contains("conteudo-do-arquivo-local"));
+    assert!(
+        v["body"]
+            .as_str()
+            .unwrap()
+            .contains("conteudo-do-arquivo-local")
+    );
     assert!(v["body"].as_str().unwrap().contains("Meu arquivo"));
     let _ = std::fs::remove_file(&tmp_file);
 
@@ -692,12 +728,18 @@ fn test_collection_v2_docs_and_mock_examples_roundtrip_and_codegen() {
     let re_req = &reimported.folders[0].requests[0];
     assert_eq!(re_req.description, req.description);
     assert_eq!(re_req.examples.len(), 2);
-    assert_eq!(re_req.examples[0].response_body, req.examples[0].response_body);
+    assert_eq!(
+        re_req.examples[0].response_body,
+        req.examples[0].response_body
+    );
     assert_eq!(re_req.examples[1].status_code, Some(404));
 
     // Verify code snippets for requested languages
     let mut vars = std::collections::HashMap::new();
-    vars.insert("baseUrl".to_string(), "https://pedidos.exemplo.com".to_string());
+    vars.insert(
+        "baseUrl".to_string(),
+        "https://pedidos.exemplo.com".to_string(),
+    );
     for lang in [
         CodeLanguage::Curl,
         CodeLanguage::Bash,

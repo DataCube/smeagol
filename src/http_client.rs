@@ -566,7 +566,11 @@ fn domain_matches(host: &str, cookie_domain: &str) -> bool {
 
 /// RFC 6265 §5.1.4 path matching: prevents `/admin` from matching `/admin-panel`.
 fn path_matches(req_path: &str, cookie_path: &str) -> bool {
-    let cp = if cookie_path.is_empty() { "/" } else { cookie_path };
+    let cp = if cookie_path.is_empty() {
+        "/"
+    } else {
+        cookie_path
+    };
     if req_path == cp {
         return true;
     }

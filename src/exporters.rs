@@ -32,9 +32,9 @@ impl ExportFormat {
     pub fn extension(&self) -> &'static str {
         match self {
             ExportFormat::OpenApiYaml | ExportFormat::SmeagolYaml => "yaml",
-            ExportFormat::OpenApiJson | ExportFormat::CollectionV2Json | ExportFormat::SmeagolJson => {
-                "json"
-            }
+            ExportFormat::OpenApiJson
+            | ExportFormat::CollectionV2Json
+            | ExportFormat::SmeagolJson => "json",
         }
     }
 
@@ -76,8 +76,7 @@ pub fn export_collection_to_file(
     path: &Path,
 ) -> Result<(), String> {
     let content = export_collection_to_string(collection, format)?;
-    fs::write(path, content)
-        .map_err(|e| format!("Failed to write file '{}': {e}", path.display()))
+    fs::write(path, content).map_err(|e| format!("Failed to write file '{}': {e}", path.display()))
 }
 
 /// Returns a copy of `collection` stripped of local-only `current_value` fields
@@ -250,7 +249,10 @@ pub fn build_openapi_value(collection: &Collection) -> Value {
     }
 
     if !used_tags.is_empty() {
-        let tags_val: Vec<Value> = used_tags.into_iter().map(|t| json!({ "name": t })).collect();
+        let tags_val: Vec<Value> = used_tags
+            .into_iter()
+            .map(|t| json!({ "name": t }))
+            .collect();
         doc.insert("tags".to_string(), Value::Array(tags_val));
     }
 
@@ -311,15 +313,13 @@ fn determine_base_url(collection: &Collection) -> String {
 
 fn extract_openapi_path(raw_url: &str, base_url: &str) -> String {
     let without_query = raw_url.trim().split(['?', '#']).next().unwrap_or("");
-    let stripped = without_query
-        .strip_prefix("{{baseUrl}}")
-        .or_else(|| {
-            if !base_url.is_empty() {
-                without_query.strip_prefix(base_url)
-            } else {
-                None
-            }
-        });
+    let stripped = without_query.strip_prefix("{{baseUrl}}").or_else(|| {
+        if !base_url.is_empty() {
+            without_query.strip_prefix(base_url)
+        } else {
+            None
+        }
+    });
 
     let path = if let Some(s) = stripped {
         s.to_string()
@@ -873,7 +873,8 @@ pub fn export_curl(
 ) -> String {
     let mut parts = vec![format!("curl -X {}", req.method.as_str())];
 
-    let resolved_url = apply_path_params(&interpolate(req.url.trim(), vars), &req.path_params, vars);
+    let resolved_url =
+        apply_path_params(&interpolate(req.url.trim(), vars), &req.path_params, vars);
     parts.push(shell_quote(&resolved_url));
 
     if !req.settings.verify_ssl {
@@ -913,7 +914,10 @@ pub fn export_curl(
     match eff_auth {
         AuthConfig::Bearer { token } => {
             let t = interpolate(token, vars);
-            parts.push(format!("-H {}", shell_quote(&format!("Authorization: Bearer {t}"))));
+            parts.push(format!(
+                "-H {}",
+                shell_quote(&format!("Authorization: Bearer {t}"))
+            ));
         }
         AuthConfig::Basic { username, password } => {
             let u = interpolate(username, vars);
@@ -935,7 +939,10 @@ pub fn export_curl(
         } => {
             let t = interpolate(token, vars);
             let p = interpolate(header_prefix, vars);
-            parts.push(format!("-H {}", shell_quote(&format!("Authorization: {p} {t}"))));
+            parts.push(format!(
+                "-H {}",
+                shell_quote(&format!("Authorization: {p} {t}"))
+            ));
         }
         _ => {}
     }
@@ -951,7 +958,10 @@ pub fn export_curl(
                 if kv.enabled && !kv.key.trim().is_empty() {
                     let k = interpolate(kv.key.trim(), vars);
                     let v = interpolate(&kv.value, vars);
-                    parts.push(format!("--data-urlencode {}", shell_quote(&format!("{k}={v}"))));
+                    parts.push(format!(
+                        "--data-urlencode {}",
+                        shell_quote(&format!("{k}={v}"))
+                    ));
                 }
             }
         }

@@ -23,8 +23,8 @@ pub fn load_workspace() -> WorkspaceData {
 }
 
 pub fn load_workspace_from(path: &Path) -> Result<WorkspaceData, String> {
-    let raw = fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
+    let raw =
+        fs::read_to_string(path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
     serde_json::from_str(&raw).map_err(|e| format!("Failed to parse workspace JSON: {e}"))
 }
 
@@ -81,7 +81,10 @@ pub fn save_workspace_to(data: &WorkspaceData, path: &Path) -> Result<(), String
 
     if let Err(e) = fs::rename(&tmp_path, path) {
         let _ = fs::remove_file(&tmp_path);
-        return Err(format!("Failed to save workspace to {}: {e}", path.display()));
+        return Err(format!(
+            "Failed to save workspace to {}: {e}",
+            path.display()
+        ));
     }
     Ok(())
 }
