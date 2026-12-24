@@ -1267,12 +1267,22 @@ mod tests {
         assert!(col.insert_request(None, moved, None).is_none());
         assert_eq!(col.requests[0].id, a_id);
         let moved = col.take_request(a_id).unwrap();
-        assert!(col.insert_request(Some(inner_id), moved, Some(b_id)).is_none());
-        let ids: Vec<_> = col.folders[0].folders[0].requests.iter().map(|r| r.id).collect();
+        assert!(
+            col.insert_request(Some(inner_id), moved, Some(b_id))
+                .is_none()
+        );
+        let ids: Vec<_> = col.folders[0].folders[0]
+            .requests
+            .iter()
+            .map(|r| r.id)
+            .collect();
         assert_eq!(ids, [dup.id, b_id, a_id]);
 
         // Unknown folder hands the request back.
         let moved = col.take_request(a_id).unwrap();
-        assert!(col.insert_request(Some(Uuid::new_v4()), moved, None).is_some());
+        assert!(
+            col.insert_request(Some(Uuid::new_v4()), moved, None)
+                .is_some()
+        );
     }
 }

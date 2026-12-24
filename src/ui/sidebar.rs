@@ -1013,11 +1013,10 @@ fn render_rename_editor(
         // Select the whole current name so typing replaces it.
         if let Some(mut te) = egui::TextEdit::load_state(ui.ctx(), resp.id) {
             let end = egui::text::CCursor::new(state.rename_buffer.chars().count());
-            te.cursor
-                .set_char_range(Some(egui::text::CCursorRange::two(
-                    egui::text::CCursor::new(0),
-                    end,
-                )));
+            te.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                egui::text::CCursor::new(0),
+                end,
+            )));
             te.store(ui.ctx(), resp.id);
         }
         state.rename_needs_focus = false;

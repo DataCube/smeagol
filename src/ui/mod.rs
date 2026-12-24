@@ -6,6 +6,7 @@ pub mod request_panel;
 pub mod response_panel;
 pub mod right_panel;
 pub mod sidebar;
+pub mod text_context_menu;
 pub mod theme;
 pub mod websocket_panel;
 pub mod widgets;
@@ -272,6 +273,7 @@ pub struct SmeagolApp {
     settings_open: bool,
     about_open: bool,
     toast: Option<(String, Instant)>,
+    text_context_menu: crate::ui::text_context_menu::TextContextMenu,
 }
 
 impl SmeagolApp {
@@ -382,6 +384,7 @@ impl SmeagolApp {
             settings_open: false,
             about_open: false,
             toast: None,
+            text_context_menu: Default::default(),
         }
     }
 
@@ -835,7 +838,12 @@ impl SmeagolApp {
                 return;
             }
             if let Some(d) = &draft {
-                if let Some(col) = self.workspace.collections.iter_mut().find(|c| c.id == col_id) {
+                if let Some(col) = self
+                    .workspace
+                    .collections
+                    .iter_mut()
+                    .find(|c| c.id == col_id)
+                {
                     apply_collection_settings(col, d);
                 }
             }
@@ -1529,6 +1537,10 @@ impl eframe::App for SmeagolApp {
         }
 
         let palette = Palette::for_mode(self.workspace.dark_mode);
+
+        // Right-click Cut/Copy/Paste menu for text fields and selectable output.
+        self.text_context_menu.begin_frame(&ctx);
+        self.text_context_menu.show(&ctx, palette);
 
         // Poll async HTTP, WebSocket, and Load Test updates
         self.poll_async_tasks();
@@ -2872,6 +2884,10 @@ impl eframe::App for SmeagolApp {
             }
             SaveTargetAction::None => {}
         }
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.text_context_menu.process_raw_input(ctx, raw_input);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

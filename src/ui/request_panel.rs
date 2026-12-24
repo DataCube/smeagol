@@ -1426,7 +1426,11 @@ fn show_settings_tab(ui: &mut Ui, req: &mut ApiRequest, dirty: &mut bool, palett
 
 /// JSON highlighting memoized per frame: the body editor re-runs its layouter on every repaint
 /// (each keystroke anywhere in the window), so large bodies are only re-tokenized when they change.
-fn cached_highlight_json(ctx: &egui::Context, text: &str, dark_mode: bool) -> egui::text::LayoutJob {
+fn cached_highlight_json(
+    ctx: &egui::Context,
+    text: &str,
+    dark_mode: bool,
+) -> egui::text::LayoutJob {
     #[derive(Default)]
     struct Highlighter;
     impl egui::cache::ComputerMut<(&str, bool), egui::text::LayoutJob> for Highlighter {

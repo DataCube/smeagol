@@ -605,7 +605,7 @@ pub(crate) fn show_foldable_json_body(
     let digits = doc.total_lines().max(1).to_string().len();
     let gutter_w = ((digits as f32) * 8.0 + 14.0).max(34.0);
 
-    code_frame(palette).show(ui, |ui| {
+    let zone = code_frame(palette).show(ui, |ui| {
         if visible.is_empty() {
             ui.label(
                 RichText::new(tr("(No matching lines)", "(Nenhuma linha encontrada)"))
@@ -810,6 +810,7 @@ pub(crate) fn show_foldable_json_body(
             }
         }
     });
+    crate::ui::text_context_menu::register_selectable_zone(ui, zone.response.rect);
 }
 
 fn build_expanded_line_job(line: &JsonLine, colors: &JsonColors, font_size: f32) -> LayoutJob {
@@ -900,7 +901,7 @@ pub(crate) fn show_numbered_text_body(
     let gutter_w = ((digits as f32) * 8.0 + 14.0).max(34.0);
     let row_height = 17.0;
 
-    code_frame(palette).show(ui, |ui| {
+    let zone = code_frame(palette).show(ui, |ui| {
         if numbered_lines.is_empty() {
             ui.label(
                 RichText::new(if body_text.is_empty() {
@@ -964,10 +965,11 @@ pub(crate) fn show_numbered_text_body(
                 }
             });
     });
+    crate::ui::text_context_menu::register_selectable_zone(ui, zone.response.rect);
 }
 
 fn show_response_headers(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
-    code_frame(palette).show(ui, |ui| {
+    let zone = code_frame(palette).show(ui, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("resp_headers_scroll")
             .auto_shrink([false, false])
@@ -1012,6 +1014,7 @@ fn show_response_headers(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
                     });
             });
     });
+    crate::ui::text_context_menu::register_selectable_zone(ui, zone.response.rect);
 }
 
 fn show_response_cookies(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
@@ -1027,7 +1030,7 @@ fn show_response_cookies(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
         );
         return;
     }
-    code_frame(palette).show(ui, |ui| {
+    let zone = code_frame(palette).show(ui, |ui| {
         egui::ScrollArea::vertical()
             .id_salt("resp_cookies_scroll")
             .auto_shrink([false, false])
@@ -1077,6 +1080,7 @@ fn show_response_cookies(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
                     });
             });
     });
+    crate::ui::text_context_menu::register_selectable_zone(ui, zone.response.rect);
 }
 
 fn show_response_tests(ui: &mut Ui, resp: &ApiResponse, palette: Palette) {
